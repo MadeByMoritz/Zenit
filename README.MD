@@ -42,6 +42,333 @@ Alle Projekte müssen außerdem eine textbasierte oder nicht grafische Alternati
 Der gemeinsame Implementierungsweg lautet: ein bestehendes Orbit-Widget oder eine bestehende Orbit-Layoutprimitive verwenden, wenn die semantische Aufgabe passt; nur nachgewiesener Bedarf darf eigene Widgets ergänzen; neue Komponenten brauchen eine Theme-Variable statt eines direkten Farbliterals; neue Texte brauchen DE/EN-Katalogeinträge; neue Aktionen brauchen Tastatur- und Semantikpfade; Fehler brauchen klare Bezeichnungen und nicht nur Farbstände; keine Implementierung darf feste Fenstergrößen erzwingen. Orbit Kit kann damit dieselbe Arbeitsweise in Kosmos, Daybreak, PinkPkg-Statusoberflächen, MoritzEdit-Neo und anderen PinkStarOS-Apps erzwingen. Startbildschirm, GRUB, TTY und Recovery müssen wegen ihrer frühen Bootumgebung unabhängiger und funktionsfähig sein als der Desktop.
 
 
+
+
+---
+
+# Ergänzung zur gemeinsamen UI-, Theme-, Font- und A11y-Referenz: Orbit / Orbit Kit
+
+## Verbindliche Einordnung
+
+Diese Ergänzung konkretisiert die gemeinsame Desktop-UI-Referenz für Zenit. Orbit ist für PinkStarOS der Wayland-Compositor, die Shell, der Greeter und die Sammlung der Systemprogramme. Orbit Kit ist das gemeinsame Widget-Kit für native PinkStarOS-Oberflächen. Diese beiden Elemente sind gemeinsame Referenzen für Aussehen, Layout, Tastatur, Barrierefreiheit und GTK-/Qt-Integration. Sie sind jedoch keine technische Pflicht für das Zenit-Backend.
+
+Zenit muss eine CLI/daemon-first Architektur verwenden. Die Lesesoftware kann in einer Shell, in einem TTY, in einer Recovery-Umgebung oder durch einen Systemdienst laufen. Eine grafische Orbit-Integration ist optional. Die Existenz von Orbit oder Orbit Kit darf nicht zu einer Pflichtabhängigkeit der Hardwareerkennung werden. Ein minimaler Zenit-CLI-Build darf ohne Wayland, ohne Smithay-Client-Bibliothek, ohne Wayland-Socket, ohne Orbit-IPC und ohne Orbit-Settings starten können. Das CLI darf nicht dadurch ausfallen, dass keine Orbit-Greeter-Sitzung existiert. Der Daemon darf nicht dadurch ausfallen, dass ein Orbit-Settings-Fenster geschlossen wird.
+
+Diese Grenze ist besonders wichtig, weil das lokale Orbit-Workspace in der Umgebung unter `/root/cosmos-doc/orbit` geprüft wurde. Dieses Verzeichnis ist eine Kopie/Clone der Orbit-Quellen für die Dokumentationsauswertung, nicht Teil des Zenit-Repositories und nicht Teil eines bereits realisierten Zenit-Builds. Der geprüfte Orbit-Hauptstand hat den Hash `dbe7d73f9d5eefb4361700cf750dca7245584227`, Datum 18. Dezember 2026. Dieser Stand wird als Referenz verwendet, nicht als Beleg für eine aktive Zenit-Abhängigkeit.
+
+## Orbit als gemeinsame Desktoperfahrung
+
+Orbit ist nach seiner eigenen README ein Rust-Projekt für PinkStarOS: Wayland-Compositor, Shell, Login-Manager und Systemprogramme. Die Programmliste umfasst Dateimanager, Einstellungen, Komet-Terminal, Taskmanager, Rechner, Bild-/Videobetrachter, Anmeldung, Sperrbildschirm, Dateidialog und Rechteabfrage. Die Oberfläche ist auf Deutsch und Englisch ausgelegt. Das Projekt nennt Debian 13 amd64 als Basis. Für fremde Programme sollen GTK- und Qt-Themes konsistent wirken.
+
+Diese Eigenschaften bilden die gemeinsame Desktop-UI-Referenz für mögliche Zenit-Settings-Seiten:
+
+- Dunkles PinkStarOS-Design mit Pink als Akzent.
+- Moritz Beat für normale UI-Texte.
+- Moritz Pulse für Überschriften und große Schrift.
+- Moritz Code für Zahlen, Monospace und technische Werte.
+- Graphit-/Fenster-/Feld-/Tooltip-/Erhabenheits-/Senkungsflächen statt beliebiger Farbwerte.
+- Sichtbarer pinker Fokus, eindeutige Auswahlränder und textliche Zustände.
+- Tastaturbedienung und Mnemonics.
+- Bildschirmleser und Vorlesen über das Orbit-Kit.
+- Deutsche und englische Kataloge.
+- Kleine Fenster und Mindestgrößen.
+- HiDPI und Mixed-DPI-Ausgaben.
+- Wayland-native Fenster, Popups, Layer, Lock und XWayland-Fallback.
+- Kein Fremdprogramm muss so aussehen, als würde Zenit sein eigenes Desktopsystem definieren.
+
+Eine Zenit-Settings-Seite darf Orbit Kit verwenden, um Karten, Tabellen, Fortschritt, Buttons, Schalter, Warnungen, Listen, Dialoge und Tastaturkürzel gemeinsam zu präsentieren. Sie darf dabei kein eigenes Parallel-Theme einführen. Farben kommen aus `Theme`/Palette/Tokens und nicht aus direkt eingebetteten Hexwerten. Neue Texte kommen aus den Orbit-i18n-Katalogen. Neue Widgets sollen bestehende Orbit-Kit-Widgettypen bevorzugen. Wenn ein Zenit-Settings-Modul kein passendes Widget findet, ist eine lokale Entscheidung nötig; es darf keine stille neue zweite UI-Bibliothek werden.
+
+## Orbit Kit als optionales UI-Projekt
+
+Der Quelltext von Orbit legt fest: `crates/orbit-kit` ist ein CPU-gerendertes Widget-Kit mit `tiny-skia`, `cosmic-text` und `resvg`. Das Feature `wayland` ist standardmäßig aktiviert und hängt vom optionalen `smithay-client-toolkit` ab. Mit deaktiviertem Wayland-Feature zeichnen die Kit-Tests und Asset-Tools Layout und Grafik ohne Wayland-Backend. Diese Eigenschaft ist eine gute technische Referenz für einen zukünftigen Zenit-Entwurf, darf aber nicht als vorhandener Zenit-Code behauptet werden.
+
+Mögliche gemeinsame Bausteine für eine Orbit-Integration sind:
+
+- `App` als Widget-Baum eines Fensters.
+- `WindowDesc::toplevel` für ein normales Settings-Fenster.
+- `WindowDesc::layer` nur für Leisten-/Dock-artige Oberflächen.
+- `WindowKind::Lock` nur für Sperrbildschirm-Code, nicht für normale Hardware-Settings.
+- `Flex`, `Grid`, `Wrap`, `Spacer`, `ScrollArea`, `Splitter` und `GroupBox` für Layout.
+- `Button`, `CheckBox`, `Radio`, `Switch`, `ComboBox`, `Slider`, `ProgressBar`, `Spinner` für Kontrollelemente.
+- `ListView`, `TreeView`, `Tabs`, `Dialog`, `MessageDialog`, `Menu` und `Tooltip` für Hardware-Status und Bestätigungen.
+- `Shortcuts` für Tastaturbefehle.
+- `TextField`/`TextArea` nur für nicht geheime Beschreibungen oder lokale Testwerte.
+- `ImageCanvas` nur für echte Assets oder Diagramme, nicht für gefälschte Statussymbole.
+- `ActionKind` für Clicked, Toggled, ValueChanged, Selected, Activated, Cancelled und ähnliche Zustände.
+- `Widget::speech` für die Screenreader-Beschriftung eines eigenen Widgets.
+- `App::announce` und `Runtime::say` für Statusänderungen.
+
+Keines dieser APIs ist bereits in der Zenit-Implementierung vorhanden. Eine zukünftige Abhängigkeit kann nur nach einem Quell- und Lizenzreview hinzugefügt werden. Der Name `orbit-kit` darf nicht als etablierte Crate aus dem öffentlichen Cargo-Registry angenommen werden. Der aktuelle Orbit-Workspace definiert es als Pfadabhängigkeit innerhalb des Orbit-Repositories.
+
+## Kein UI-vorgeschriebener Zwang
+
+Zenit darf keine Orbit-/Orbit-Kit-Abhängigkeit erzwingen. Das bedeutet konkret:
+
+- Die Hardwareinventur darf nicht prüfen, ob ein Wayland-Socket vorhanden ist.
+- Die Paketempfehlung darf nicht auf eine Orbit-D-Bus-Sitzung zugreifen.
+- Die Firmwareinventur darf nicht mit Orbit-Settings verknüpft sein.
+- Der CLI-Build darf keine Orbit-Crate in der Public-API enthalten.
+- Der Daemon darf seine Privilegien nicht durch ein UI-IPC erwerben.
+- Das Entfernen des Orbit-Pakets darf Zenit nicht als kaputte Distribution markieren.
+- Ein TTY oder Recovery-Boot darf die vollständige Hardwarediagnose ohne Orbit weiterführen.
+- Eine Headless-Server-Installation darf keine Wayland-Feature-Abhängigkeit erhalten.
+- Ein Pakettest darf Zenit mit `--no-default-features` ohne GUI bauen können, sofern GUI-Features später vorgesehen sind.
+
+Wenn eine Zenit-UI existiert, muss sie Orbit Kit optional integrieren und sich gegen die CLI-/Daemon-Kernbibliothek anlegen. Eine mögliche Paketstruktur ist eine Kernbibliothek, ein CLI-Executable, ein privilegierter Daemon, ein optionales Orbit-Settings-Crate und separate Test-/Fixture-Crates. Die Paketstruktur ist offen und nicht bereits festgelegt. Der Kern darf keine Abhängigkeit auf Orbit Kit haben. Das Orbit-Settings-Crate darf eine abhängige UI sein, aber nicht die einzige Bedingung für Hardwarediagnose.
+
+## CLI-/Daemon-first Architektur
+
+Die primäre Zenit-Schnittstelle wird als Maschinenlogik mit stabilen Zuständen geplant. Eine mögliche interne Reihenfolge ist Geräteinventur, Evidenzverknüpfung, Statusbestimmung, Paket-/Firmware-Vorschlag, Preflight, Benutzerbestätigung, autorisierte Aktion, Statusprüfung und Bericht. Das Orbit-UI-Modul ist nur ein optionaler Presenter und Autorisierungs-Client. Es darf keine Paket- oder Firmwareentscheidung allein aus UI-Eingaben treffen.
+
+Der CLI- bzw. Daemon-Kern soll machine-readable Ausgabe, lokalisierte Textausgabe, Exit-Codes, Signale, Stdin/TTY, Lock-Handling, Dry-Run und Offline-Modus unterstützen. Eine mögliche Versionierung ist `zenit-inventory-v1` oder ein anderer stabiler Namespace. Das Orbit-Modul darf nur Daten des Kernformats verstehen. Es darf keine unversionierten freien Strings für das Paket-Backend übernehmen. Die Schnittstelle soll unbekannte Felder tolerieren und bekannte Enum-Felder verwenden.
+
+Der Daemon soll keinen allgemeinen `exec`-, `sh`- oder `apt`-String-Service anbieten. Er soll eine explizite Liste von Aktionen anbieten, etwa `inventory`, `recommend`, `package-preflight`, `package-install`, `package-remove`, `firmware-preflight`, `firmware-stage`, `firmware-cancel` und `export-diagnostic`. Der konkrete Umfang ist offen. Jede Implementierung muss Paketnamen, Firmwareziele, D-Bus-Sender und polkit-Autorisierung validieren.
+
+## Gemeinsames Theme- und Tokenmodell
+
+Die Orbit-Themequelle definiert die PinkStarOS-Palette und Plastikrezepte in Rust statt in Widget-Klassen. Die GTK-/Qt-Themes werden aus derselben Kit-Quelle und aus `assets/themes/tokens.toml` erzeugt. Für Zenit gilt:
+
+- Keine eigenen Hardwarestatusfarben unabhängig von den Theme-Slots.
+- Erfolgreich/grün, Warnung/gelb und Fehler/pink sind semantische Zustände und werden zusammen mit Text angezeigt.
+- Pink ist ein Akzent; rote oder fehlerhafte Zustände dürfen nicht als reine Dekoration missverstanden werden.
+- Der Standardknopf, aktive Auswahl, Fortschritt und Schalter folgen Pink-Fokus. Große pinke Flächen sind nicht die gemeinsame Referenz.
+- Graphit- und Feldfarben werden aus `Theme`/Palette referenziert.
+- Neue Widgetgrößen werden auf dem 4-px-Raster gehalten; kleine Abweichungen benötigen einen begründeten Theme-Metrikwert.
+- Keine feste Schriftgröße darf in px anstelle von logischen Einheiten den Benutzer-Scale überschreiben.
+- Moritz Beat ist der Standardtext, Moritz Pulse der Display-/Heading-Font, Moritz Code die Monospace-/Technikschrift.
+- Noto/DejaVu, Emoji, CJK und RTL-Fallbacks müssen getrennt geprüft werden.
+- Der Terminalkontext (Komet) darf Orbit Kit, Moritz Code und andere Terminalfarben verwenden, muss aber keine Zenit-Shell-Integration erzwingen.
+
+GTK- und Qt-Programmabdeckung ist für eine mögliche Desktop-UI relevant. Orbit dokumentiert ein vollständiges GTK-3/GTK-4-Theme, libadwaita-Overrides und Kvantum für Qt 5/Qt 6. Dieses Theme darf Zenit nicht als eigene Abhängigkeit erzwingen. Zenit kann mit GTK-/Qt-fremden Programmen funktionieren, wenn GTK/Qt die gemeinsamen Settings-/Theme-Variablen lesen. Eine Zenit-UI muss sich nicht auf GTK oder Qt verlassen. CLI und Daemon bleiben unabhängig.
+
+## Tastatur- und Shortcut-Referenz
+
+Orbit definiert eine gemeinsame Tastaturphilosophie. Zenit darf keine globale Shortcut-Sprache außerhalb des Orbit-Kontexts verändern. Eine Settings-Seite sollte Tastaturfokus in Tab-Reihenfolge verwenden. Jede Aktion hat einen sichtbaren Namen, einen mnemonischen Pfad, wenn sinnvoll, eine Tastatur-Aktion und einen Escape-/Cancel-Pfad.
+
+In einer Orbit-Settings-Integration können typische Tastaturanforderungen sein:
+
+- Tab und Shift+Tab wechseln durch Karten, Listen und Aktionen.
+- Pfeiltasten navigieren in Listen, Bäumen und Reitern.
+- Enter aktiviert die fokussierte Standardaktion.
+- Escape schließt Popup, Dialog oder Fortschrittsdetail ohne Datenverlust.
+- Strg+F kann eine Gerätesuche öffnen, wenn eine Liste groß genug ist.
+- Alt+Kürzel verwenden sichtbare mnemonische Zeichen, wo das Orbit-Kit dies unterstützt.
+- Ein Tastaturwechsel darf die Zenit-UI nicht neu starten.
+- XKB-Layout, Variante und Optionen kommen aus Orbit-Settings, nicht aus Zenit.
+- Keine globale Taste darf durch eine Zenit-Seite unbewusst belegt werden.
+- Sperrbildschirm, Greeter und LUKS haben eigene Shortcut-/Fokusgrenzen.
+
+Der CLI-Befehlsumfang darf über Shell-Completion erfolgen, aber darf keine Terminallogik in Orbit-Komet duplizieren. Tastaturbedienung in einem Terminal ist unabhängig von Orbit Kit. Recovery- und Installer-Shells müssen weiter funktionieren, wenn Orbit nicht gestartet ist.
+
+## Onscreen Keyboard und Eingabemethoden
+
+Orbit enthält `orbit-osk` als Tastatur auf dem Bildschirm und als Widget für den Sperrbildschirm. In einer möglichen Zenit-Integration darf eine Onscreen-Tastatur bei Touch-, Greeter-, LUKS- oder Accessibility-Anforderung sichtbar sein. Zenit darf das OSK nicht selbst implementieren. Es kann aber einen Orbit-gesteuerten Textdialog aufrufen oder den Textfeld-/Widget-Pfad des Orbit-Kits verwenden.
+
+Eingaben für Paket-, Firmware-, WLAN-, Enterprise-Certificate- oder Passwörter müssen nicht in einer Hardwarediagnose gespeichert werden. Das OSK darf keine Passwortwerte in Logs übertragen. IME-/XKB-/CJK-/Compose-/RTL-Prüfungen gehören zur gemeinsamen Desktop-A11y-Matrix. Zenit darf keine IME-Abhängigkeit erzwingen.
+
+## A11y-Referenz
+
+Orbit Kit dokumentiert Vorlesen mit `theme.speak`, Widget-Sprachmetadaten und `Runtime::say`. Ein eigenes Zenit-Widget darf Fokus, Rolle, Beschriftung, Zustand und Änderungen bereitstellen. Eine User-Interface-Implementierung ohne Screenreader-Unterstützung ist für PinkStarOS keine vollständige Zenit-UI.
+
+A11y-Anforderungen für Zenit:
+
+- Jeder Geräteeintrag hat einen semantischen Namen und nicht nur ein Icon.
+- Status ist als Text wie „verifiziert“, „unbekannt“, „blockiert“, „Fehler“ verfügbar.
+- Warnungen haben klare Überschriften und nächste Schritte.
+- Farben sind nie der einzige Statusindikator.
+- Fortschritt hat Text und Prozent nur, wenn ein echter Fortschritt gemessen werden kann.
+- Dialoge haben Label, Standardknopf, Escape und klare Konsequenzen.
+- Änderungen werden per Screenreader angesagt, aber nicht bei jeder Poll-Aktualisierung gespammt.
+- Serielle Werte, MACs, WLAN-Namen und Kennwörter werden standardmäßig nicht vorgelesen oder exportiert.
+- Keyboard-only, hohe Kontrastdarstellung, Textskalierung, Onscreen-Tastatur und 200%-Skalierung werden geprüft.
+- Die CLI bleibt eine alternative, barrierearme Schnittstelle, auch ohne Screenreader.
+
+## Farbsystem und Theme-Token-Verwendung
+
+Orbit dokumentiert die Palette mit Pink `#FF3D81`, Pink hell `#FFC4D3`, Pink dunkel `#C13A5C`, Wein `#7A1535`, Tinte `#0B0B0F`, Graphitflächen und Zuständen. Diese Werte dürfen nicht ohne Prüfung in Zenit-Text- oder CSS-Dateien dupliziert werden. Die gemeinsame Referenz besteht aus dem Orbit-Theme, nicht aus Copy/Paste einzelner Werte.
+
+Die mögliche Zenit-UI kann diese Semantik verwenden:
+
+- Fehlerstatus: Pink-Akzent plus Fehlertext, nicht nur „pink“.
+- Warnung: bestehende Orange-/Warnslot-Farbe plus Warnungstext.
+- Erfolg: bestehende Grün-/Erfolgslot-Farbe plus Erfolgstext.
+- Inaktive/gesperrte Geräte: gedimmter Text; nicht als Hardwarefehler interpretieren.
+- Auswahl: dunkles Glas mit pinkem Rand.
+- Fortschritt: Orbit-Progress-Bar oder Orbit-theme-slot.
+- Disconnected: klare Verbindungstextzeile und kein vermeintliches grünes Häkchen.
+- Privileg/Consent: Orbit Dialog mit genauer Rechte-/Firmware-/Paketbeschreibung.
+
+Die Theme-Integrität muss geprüft werden, wenn Orbit oder PinkStarOS-Branding aktualisiert wird. Eine Theme-Änderung darf keine Semantikfarben vertauschen. Ein Test kann prüfen, dass alle Texte einen Kontrastslot, alle Buttons einen Theme-Metrikwert und alle Mnemonics einen Buddy oder Name haben.
+
+## Orbit Workspace und publish=false
+
+Der Orbit-Workspace ist in seiner lokalen Kopie als Rust-Workspace mit Resolver 2 definiert. Er enthält `crates/*`. Das `[workspace.package]`-Paket setzt Version `1.0.1`, Edition 2021, Rust 1.100, Lizenzdatei `LICENSE` und `publish = false`. Alle Workspace-Crates leiten Version, Edition, Rust-Version, Autoren, Lizenzdatei, Repository und Publish-Wert aus Workspace-Werten ab. Damit ist Orbit ein lokal gepinnter Workspace, dessen Crates nicht durch einen zufälligen Registry-Veröffentlichungsstand referenziert werden dürfen.
+
+Für Zenit bedeutet dieses Modell:
+
+- Es gibt keine bewiesene veröffentlichte `orbit-kit`-Crate im Ziel-Zenit-Kontext.
+- Eine Zenit-/Orbit-Integration kann nur als lokale Workspace-Pfadabhängigkeit oder als explizite Version eines freigegebenen Repositories geplant werden.
+- `publish = false` ist eine aktuelle Workspace-Entscheidung, keine Aussage über eine mögliche spätere Lizenz oder Registry-Veröffentlichung.
+- Die Workspace-Interdependenzen müssen explizit geprüft werden.
+- Eine Abhängigkeit auf den gesamten Orbit-Workspace darf nicht erzwungen werden.
+- Eine optionale UI-Crate darf nur mit Wayland-Feature oder Build-Feature aktiv sein.
+- Der Kern von Zenit darf ohne Orbit gebaut werden.
+- Eine Release-SBOM muss lokale Workspace-Crates gesondert dokumentieren.
+- Die Source-URL, Commit, Feature-Liste und Lizenz gelten als Abhängigkeitsprovenienz.
+
+## Relevante Orbit-Crates für die Zukunft
+
+Die aktuelle Workspace-Inventur enthält zahlreiche lokale Crates, darunter `orbit-kit`, `orbit-i18n`, `orbit-settings`, `orbit-ipc`, `orbit-session`, `orbit-shell`, `orbit-osk`, `orbit-polkit`, `orbit-polkit-agent`, `orbit-portal`, `orbit-greeterd`, `orbit-lock`, `orbit-notifyd`/Notes, `orbit-netd`, `orbit-touchpad`, `orbit-screencast`, `orbit-system`, `orbit-admin`, `orbit-dialogs`, `orbit-picker`, `orbit-files`, `orbit-files-app`, `orbit-cast`, `orbit-mtp`, `orbit-obex`, `orbit-term`, `komet`, `orbit-look` und andere. Diese Liste ist eine Inventur des Orbit-Repositories. Sie beweist keine Verwendung in Zenit.
+
+Mögliche Integrationspunkte, nicht Pflichten, sind:
+
+- `orbit-kit`: optionales Widget-/Theme-/Font-UI.
+- `orbit-i18n`: optionaler DE/EN-Textmechanismus.
+- `orbit-settings`: vorhandene Orbit-Settings-Speicherung; Zenit darf keine konkurrierende Hardware-Einstellungsdatei erfinden.
+- `orbit-ipc`: mögliche IPC-/Statusintegration; die Zenit-IPC muss separat versioniert werden.
+- `orbit-session`: Umgebungsvariablen und Sitzungsstart, nicht Root-/Treiberinstallation.
+- `orbit-polkit`/`orbit-polkit-agent`: Referenz für Rechtebestätigung; die Zenit-Privileggrenze muss separat auditiert werden.
+- `orbit-notes`/`orbit-shell`: Status-/Sperrbildschirm-Anzeige; keine privaten Hardwaredetails auf dem Lock Screen.
+- `orbit-osk`: gemeinsame Touch-/A11y-Eingabe, kein Hardwaretreiber.
+- `orbit-screencast`/`orbit-portal`: kein Screen- oder Remote-Desktop-Zugriff für Zenit.
+- `orbit-mtp`/`orbit-obex`: separate Geräteübertragung und Phone-Link-Themen, nicht Paket-/Firmware-Logik.
+- `orbit-look`: gemeinsame GTK-/Qt-/Theme-/Font-Umgebung.
+- `orbit-lock`: Sperrsicherheitsreferenz für Firmware-/Paketaktionen.
+- `komet`: Terminal-/Textdiagnosealternative, nicht die einzige Zenit-Shell.
+
+Jede Integration soll möglichst über ein kleines, versioniertes Daten-/IPC-Modell laufen. Keine Zenit-Crate darf `orbit-shell` für Rootoperationen missbrauchen. Keine Orbit-Crate darf Zenit-Firmwareänderungen allein durch den Compositor auslösen.
+
+## Abhängigkeiten: offene Lizenzprüfung
+
+Die geplanten Abhängigkeiten für Zenit sind offen und nicht festgelegt. Diese Dokumentation enthält keine freigegebene Liste. Bis zum Lizenz- und Source-Review dürfen keine Aussagen wie „MOL-kompatibel“ oder „approved by cargo-deny“ für Zenit gemacht werden.
+
+Für Orbit sind in der lokalen Workspace-Datei `deny.toml` mehrere Source- und License-Regeln sichtbar:
+
+- Private Workspace-Crates werden von cargo-deny-Lizenzprüfungen über `private.ignore = true` ausgeklammert, weil sie nicht veröffentlicht werden.
+- Eigene Crates tragen laut Workspace `license-file = LICENSE`.
+- Die Workspace-Cargo-Dateien verwenden das Orbit-eigene `publish = false`.
+- Die Liste von cargo-deny erlaubt unter anderem MIT, MIT-0, Apache-2.0, Apache-2.0-with-LLVM-exception, BSD-2/3, ISC, Zlib, MPL-2.0, Unicode-3.0 und Unicode-DFS-2016.
+- Quellen sind begrenzt; ein bekannter Git-Dependency ist Smithay mit Revision.
+- Wildcard-Versionen werden für Dependencies abgelehnt.
+- Mehrere Versionen sind erlaubt.
+
+Diese Regeln gehören zum Orbit-Workspace und sind keine automatische Genehmigung für Zenit. Die Zenit-Lizenz für eigenes Code-/Doku-/Brandingmaterial muss zuerst festgelegt werden. Das lokale Zenit-Repository hat laut GitHub-Metadaten derzeit keine Lizenz. Das Orbit-Repositories hat MOL 1.0 im Quellbaum. Diese Tatsache ist nicht gleichbedeutend mit einer MOL-Lizenz für Zenit. Eine Lizenzübernahme oder -kompatibilität darf erst nach schriftlicher Festlegung erfolgen.
+
+Für eine spätere Zenit-Abhängigkeit auf Orbit Kit gelten mindestens diese offenen Prüfungen:
+
+- Ist Orbit Kit als Source-Crate verfügbar oder nur in einem lokalen Workspace?
+- Ist ein stabiler Commit oder Tag gesetzt?
+- Ist Cargo.lock vorhanden und in der Nebel-/Release-Pipeline geprüft?
+- Sind alle Orbit-Toolchain-, Smithay-, cosmic-text-, tiny-skia-, resvg-, SVG-, Font-, PNG- und Font-Dependencies inventarisiert?
+- Sind verschiedene License-Scopes für Source, Binary und Fontdaten getrennt?
+- Ist die Nutzung von Moritz-Branding im System erlaubt oder muss sie entfernt werden?
+- Ist der Orbit-Workspace `publish=false` ein Hindernis für externe Crate-Verteilung?
+- Kann die UI-Crate getrennt von der Kern-Crate gebaut werden?
+- Wird Orbit Kit als optionales Feature eingebunden, nicht als Pflicht für einen CLI-Daemon?
+- Sind Abhängigkeitslizenzen mit dem Zielrepositorium und ISO-Lizenzmodell kompatibel?
+- Sind Proprietary-Firmware- und NVIDIA-Pakete unabhängig von Orbit-Lizenzen behandelt?
+- Gibt es eine Source-Offer- oder Notice-Verpflichtung für gebündelte Libraries?
+- Sind Drittanbieter-Lizenzen in `THIRD-PARTY-LICENSES` und SBOM enthalten?
+- Werden direkt eingebettete Orbit-Assets als Public Release oder als Brand Assets behandelt?
+- Gibt es eine Cargo-deny-Policy für Zenit oder wird nur Orbit-Policy kopiert?
+- Sind GitHub-Registries/Git-Dependencies bei Releases reproduzierbar und signiert?
+
+Bis diese Punkte geprüft sind, bleibt die Orbit-Abhängigkeit „offen“. Keine Release-Signatur darf dies still akzeptieren.
+
+## Geplante Abhängigkeiten
+
+Das folgende ist ein nicht normatives vorgeschlagenes Dependency-Profil, kein aktueller Stand:
+
+- Rust-CLI-/Kerncrates: Rust-Toolchain, `serde`, `serde_json` oder anderes lokales Schema, Logging, XDG, Dateisystemvalidierung.
+- Hardwareinventur: `udev`, `sysfs`, `pci`, `usb`, `dmi`/SMBIOS-Parser, UPower-Client, `zbus` oder lokal definierter IPC, APT/dpkg-Abfrage.
+- Firmware: fwupd-D-Bus/Client oder eine schlanke Library, wenn Lizenz und API passen.
+- Paketoperation: Apsis, APT/dpkg, polkit. Kein eigener Apt-Resolver.
+- Optionale UI: `orbit-kit` mit Wayland-Feature, `orbit-i18n`, Orbit-Settings-/IPC-Crates über Pfadabhängigkeit.
+- Logging: journald/tracing nur nach Prüfung.
+- Theme/Fonts: Moritz-Assets nur optional und mit Brand-/License-Review.
+- Keyboard/A11y: Orbit-OSK-/Orbit-Kit-Text-/Focus-/Speech-Layer optional.
+
+Alle Namen und Libraries sind Vorschläge. Keine Rust-Crate darf angenommen werden, nur weil sie in Orbit verwendet wird. Ein zukünftiger Zenit-Cargo-Workspace kann eine eigene Crate-Policy benötigen. Cargo-Lockfiles, deny.toml, Lizenz-Notices und Quellen müssen mit dem tatsächlichen Build geprüft werden.
+
+## Lokaler Workspace-Entwurf
+
+Eine mögliche lokale Workspace-Struktur für späteren Quellcode wäre:
+
+- `crates/zenit-core`: read-only inventory, package/firmware status model.
+- `crates/zenit-cli`: CLI, text and JSON output.
+- `crates/zenit-daemon`: least-privilege D-Bus/polkit helper.
+- `crates/zenit-orbit-ui`: optionaler Orbit-Kit-/Orbit-Settings-Client.
+- `crates/zenit-diagnostics`: privacy-safe logs and export.
+- `crates/zenit-fake-devices`: test fixtures for PCI/USB/DMI/package/fwupd.
+- `crates/zenit-debian-meta`: package metadata and Debian 13-specific evidence.
+
+Diese Crate-Namen sind Vorschläge. Kein Name ist angelegt. Alle Workspace-Crates müssen `publish=false` nur erhalten, wenn sie tatsächlich nicht veröffentlicht werden sollen. Die Kern- und CLI-Crates könnten später eine andere Lizenz erhalten als Orbit. Sie dürfen keine Brand-/License-Übernahme aus Orbit implizieren.
+
+## Publish-, Release- und Provenance-Policy
+
+Wenn Zenit später source and binary artifacts veröffentlicht:
+
+- Jede eigene Crate braucht eine geprüfte Lizenzangabe.
+- Eine Workspace-Level `publish=false`-Entscheidung muss beabsichtigt sein und keine Registry-Abhängigkeit überdecken.
+- Eine lokale Pfadabhängigkeit darf nicht als veröffentlichte Crate mit demselben Namen angenommen werden.
+- Nebel darf nur vom validierten Source-, Tag-/Commit- und Buildmanifest publizieren.
+- GitHub ist die Source-/Release-Plattform, nicht der direkte Zenit-Paket-Updater.
+- SBOM, Cargo.lock, Cargo-deny, Quell-Hashes und License-Notices gehören zum Releasemanifest.
+- Proprietary-Firmware- und NVIDIA-Software müssen in der Provenance separat ausgewiesen werden.
+- Fonts und Brand Assets müssen separat license-geprüft werden.
+- Orbit-Kit darf nicht still als GPL-, MOL- oder öffentliche Registry-Komponente ohne Audit verkündet werden.
+- Ein Paket mit `publish=false` ist nicht automatisch distribution-free; Source/License/Trademark sind separate Fragen.
+
+## Orbit-UI-Akzeptanzkriterien
+
+Eine spätere Orbit-UI kann erst als akzeptiert gelten, wenn sie mindestens folgende Punkte erfüllt:
+
+1. Lesezugriff funktioniert auch ohne Desktop oder Wayland.
+2. CLI und Daemon liefern dieselben Zustände wie die UI.
+3. Keine UI-Crate ist für Paket- oder Firmwareinventur notwendig.
+4. Theme-Slots, Moritz Beat/Pulse/Code und Orbit-Metriken werden verwendet.
+5. Keine Farbliteralwerte oder UI-Layoutwerte werden willkürlich dupliziert.
+6. Die UI ist DE/EN, tastaturbedienbar, screenreader-fähig und Text-skalierbar.
+7. Popups, Dialoge, Escape, Focus, Mnemonics und Shortcuts funktionieren.
+8. Sperrbildschirm und Greeter erhalten keine Hardware-/Firmware-/Paketdetails.
+9. Keine Seriennummern, MAC-Adressen, WLAN-Namen oder Geräte-Secrets werden angezeigt oder exportiert.
+10. Eine Package-/Firmware-Aktion verlangt genaue polkit-/APT-/fwupd-Bestätigung.
+11. Die UI bricht ohne Orbit-Sitzung nicht ab.
+12. Kleine Fenster und Mixed-DPI funktionieren.
+13. Fremde GTK/Qt-Programme erhalten über Orbit-Theme/XSETTINGS eine konsistente gemeinsame Darstellung.
+14. XWayland-/Wayland-/Software-Rendering-Testfälle sind separat dokumentiert.
+15. Der Bau ohne optionales Orbit-Feature funktioniert.
+16. Die Lizenz-/Source-Provenienz von Orbit Kit und seiner Abhängigkeiten ist geprüft.
+
+Wenn eines dieser Kriterien nicht erfüllt ist, bleibt die UI „offen“ oder „bewusst ausgeschlossen“. Das macht nicht zwangsläufig Zenit selbst unbrauchbar; CLI-/Daemon-Funktion und UI-Funktion sind getrennte Abnahmestufen.
+
+## Orbit-Theme- und Font-Testmatrix
+
+Zukünftige Tests für eine optionale Orbit-Settings-Seite:
+
+- Headless-Rendering des Orbit-Kits in 1× und 2× Scale.
+- Wayland-Window, Popup und Dialog.
+- XWayland-Anwendung mit GTK 3/4 und Qt 5/6.
+- Software-/GLES-Renderer; separate dmabuf-Feedbacks.
+- Moritz Beat, Pulse und Code; statische/variable Fonts nicht doppelt.
+- Font-Fallback für Emoji, CJK, RTL und kyrillische/griechische Zeichen.
+- Keyboard-only, Mnemonics, Tab/Fokus, Escape, Enter, Shortcut-Konflikte.
+- Orca/Screenreader oder vorhandenes Speech-Backend.
+- OSK, Touchscreen, Touchpad und Stift.
+- Kleine Fenster, 200%-Text, hoher Kontrast und dunkles OLED-Design.
+- Lock/Suspend/Logout/Hotplug/Compositor-Neustart.
+- CLI-only / daemon-only ohne Orbit Kit.
+- Fehlende Wayland-Verbindung; keine UI darf Rootoperationen auslösen.
+- Lizenz- und `publish=false`-Review der Source-Crates.
+
+## Praxisregel für Maintainer
+
+Wenn das Zenit-Team einen Orbit-UI-Bezug benötigt, soll es zuerst eine kleine Adapter-Crate definieren. Diese Adapter-Crate übernimmt Orbit-Kit-Theme, Fonts, i18n und IPC. Der Zenit-Kern enthält keine Orbit-Typen. Das CLI enthält keine Orbit-Typen. Der Daemon enthält keine Orbit-Typen. Die optionalen UI-Crates dürfen auf dem lokalen Workspace oder auf einem freigegebenen stabilen Revisionstand aufbauen. Die Abhängigkeit bleibt ein separates Produktpaket. Ein Endnutzer kann sie entfernen, ohne Kerninventur oder Diagnose zu verlieren.
+
+Diese Regel reduziert Kopplung, verbessert Testbarkeit, verhindert Brand-/Licensing-Ausbreitung in den Core und erlaubt es Zenit, auf Nicht-Orbit-Systemen oder in Recovery-Umgebungen zu laufen. Orbit ist eine Referenz für die gemeinsame PinkStarOS-Desktop-Erfahrung; es ist keine Voraussetzung für die Zenit-Hardwareerkennung.
+
+
+
 ## Repository-Status
 
 **Geprüfter Tatsachenstand:** Bestätigt: Öffentlicher Platzhalter mit einem README.MD. Keine Hardwareerkennung, Treiberintegration oder Paketbuilds auf main.
