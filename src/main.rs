@@ -1,3 +1,4 @@
+mod touchpad;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Read;
@@ -9,6 +10,7 @@ use std::time::{Duration, Instant};
 
 fn main() -> ExitCode {
     match parse_args(std::env::args().skip(1).collect()) {
+        Ok(Command::Touchpad { json, apply }) => exit_after_output(touchpad::run(json, apply)),
         Ok(Command::Help) => exit_after_output(print_help()),
         Ok(Command::Version) => exit_after_output(write_stdout(|output| {
             writeln!(output, "zenit {}", env!("CARGO_PKG_VERSION"))
@@ -72,6 +74,10 @@ fn write_stdout(write_output: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> 
 }
 
 enum Command {
+    Touchpad {
+        json: bool,
+        apply: bool,
+    },
     Help,
     Version,
     Firmware {
@@ -96,6 +102,17 @@ fn parse_args(args: Vec<String>) -> Result<Command, String> {
     };
 
     match command.as_str() {
+        "touchpad" => {
+            let (mut json, mut apply) = (false, false);
+            for arg in args {
+                match arg.as_str() {
+                    "--json" if !json => json = true,
+                    "--apply" if !apply => apply = true,
+                    _ => return Err(usage()),
+                }
+            }
+            Ok(Command::Touchpad { json, apply })
+        }
         "--help" | "-h" if args.next().is_none() => Ok(Command::Help),
         "--version" | "-V" if args.next().is_none() => Ok(Command::Version),
         "firmware" => {
@@ -150,7 +167,7 @@ fn parse_args(args: Vec<String>) -> Result<Command, String> {
 }
 
 fn usage() -> String {
-    "usage: zenit [--help|--version|inventory [--json] [--include-hardware-ids]|firmware [--json]|diagnose [--json]|packages [--json]]"
+    "usage: zenit [--help|--version|touchpad [--apply] [--json]|inventory [--json] [--include-hardware-ids]|firmware [--json]|diagnose [--json]|packages [--json]]"
         .to_owned()
 }
 
@@ -1517,12 +1534,13 @@ fn run_bounded_command_with_limit(
 }
 
 fn print_help() -> Result<(), String> {
-    let help = "Zenit - read-only Linux hardware inventory\n\n\
+    let help = "Zenit - Linux hardware inventory\n\n\
          Usage:\n  \
          zenit inventory [--json] [--include-hardware-ids]\n  \
          zenit firmware [--json]\n  \
          zenit diagnose [--json]\n  \
          zenit packages [--json]\n  \
+         zenit touchpad [--json] [--apply] (load hid_rmi for an unbound SV9 pad)\n  \
          zenit --help\n  \
          zenit --version\n\n\
          Inventories devices exposed through sysfs. It does not install drivers\n\
