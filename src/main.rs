@@ -1,3 +1,4 @@
+mod manage;
 mod touchpad;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant};
 fn main() -> ExitCode {
     match parse_args(std::env::args().skip(1).collect()) {
         Ok(Command::Touchpad { json, apply }) => exit_after_output(touchpad::run(json, apply)),
+        Ok(Command::Manage(action)) => exit_after_output(manage::run(&action)),
         Ok(Command::Help) => exit_after_output(print_help()),
         Ok(Command::Version) => exit_after_output(write_stdout(|output| {
             writeln!(output, "zenit {}", env!("CARGO_PKG_VERSION"))
@@ -74,6 +76,7 @@ fn write_stdout(write_output: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> 
 }
 
 enum Command {
+    Manage(String),
     Touchpad {
         json: bool,
         apply: bool,
@@ -102,6 +105,10 @@ fn parse_args(args: Vec<String>) -> Result<Command, String> {
     };
 
     match command.as_str() {
+        "manage" => match (args.next(), args.next()) {
+            (Some(a), None) if manage::ACTIONS.contains(&a.as_str()) => Ok(Command::Manage(a)),
+            _ => Err(usage()),
+        },
         "touchpad" => {
             let (mut json, mut apply) = (false, false);
             for arg in args {
@@ -167,7 +174,7 @@ fn parse_args(args: Vec<String>) -> Result<Command, String> {
 }
 
 fn usage() -> String {
-    "usage: zenit [--help|--version|touchpad [--apply] [--json]|inventory [--json] [--include-hardware-ids]|firmware [--json]|diagnose [--json]|packages [--json]]"
+    "usage: zenit [--help|--version|manage ACTION|touchpad [--apply] [--json]|inventory [--json] [--include-hardware-ids]|firmware [--json]|diagnose [--json]|packages [--json]]"
         .to_owned()
 }
 
@@ -1540,11 +1547,12 @@ fn print_help() -> Result<(), String> {
          zenit firmware [--json]\n  \
          zenit diagnose [--json]\n  \
          zenit packages [--json]\n  \
+         zenit manage plan|apply|enable|disable|rollback|profile-on|profile-off|automatic\n  \
          zenit touchpad [--json] [--apply] (load hid_rmi for an unbound SV9 pad)\n  \
          zenit --help\n  \
          zenit --version\n\n\
-         Inventories devices exposed through sysfs. It does not install drivers\n\
-         or determine whether a device is fully supported. It shows local\n\
+         Inventory and manage plan are read-only. Only management changes\n\
+         and touchpad --apply need administrator access. Inventory lists local\n\
          kernel-module candidates when available. Hardware IDs are redacted\n\
          unless explicitly requested. The firmware command checks module\n\
          declarations against files installed locally; it does not install firmware.";

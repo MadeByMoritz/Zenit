@@ -1,6 +1,6 @@
-# Zenit 1.0.0
+# Zenit 1.1.0
 
-Lokale Hardwarediagnose für Linux und automatische Treiberaktivierung für das Panasonic CF-SV9. Die CLI funktioniert ohne Orbit. Die [Produktspezifikation](docs/specification.md) beschreibt auch zukünftige Funktionen.
+Hardwarediagnose und Treiberverwaltung für Linux. Die CLI funktioniert ohne Orbit. Die [Produktspezifikation](docs/specification.md) beschreibt auch zukünftige Funktionen.
 
 ## Debian 13 auf amd64
 
@@ -8,14 +8,14 @@ Lade das Paket und SHA256SUMS aus demselben Release herunter. Prüfe die Prüfsu
 
 ```sh
 sha256sum -c SHA256SUMS
-sudo apt install ./zenit_1.0.0_amd64.deb
+sudo apt install ./zenit_1.1.0_amd64.deb
 zenit touchpad --json
 zenit diagnose
 ```
 
 APT installiert libinput und kmod bei Bedarf. Bei der Paketkonfiguration und beim Hinzufügen des passenden HID-Geräts prüft Zenit Modell und Hardware. Nur bei einem ungebundenen Synaptics-Touchpad 0018:06CB:CDEA im Panasonic CFSV9 oder CF-SV9 lädt es das Kernelmodul hid_rmi. Bereits gebundene Geräte bleiben unverändert. Das Modul muss zum installierten Kernel gehören. Bei fehlendem Modul das passende Debian-Kernelpaket prüfen. Eine erneute Prüfung mit Aktivierung ist über `sudo zenit touchpad --apply` möglich. Fehler beim Laden werden gemeldet. `active` bestätigt die Treiberbindung. Die Gesten verarbeitet der Desktop, unter Orbit mit orbit-touchpad.
 
-`zenit inventory`, `zenit firmware`, `zenit packages`, `zenit diagnose` und `zenit touchpad` lesen lokal und unterstützen `--json`. Hardware-IDs für die Inventur erfordern `--include-hardware-ids`. Berichte vor dem Teilen prüfen. Es gibt keinen automatischen Upload und keine Firmware-Updates.
+`zenit inventory`, `zenit firmware`, `zenit packages`, `zenit diagnose` und `zenit touchpad` lesen lokal und unterstützen `--json`. Hardware-IDs für die Inventur erfordern `--include-hardware-ids`. Berichte vor dem Teilen prüfen. Diese Diagnosebefehle übertragen keine Daten und installieren keine Pakete.
 
 Mit `sudo apt remove zenit` entfällt die automatische Aktivierung durch Zenit. Laufende Treiber bleiben geladen.
 
@@ -29,3 +29,22 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 sh packaging/build.sh
 ```
+
+## Treiberverwaltung in 1.1
+
+In einer Orbit-Version mit Zenit-Seite öffnet `orbit-settings zenit` die Treiberverwaltung. Die Oberfläche nutzt Orbit Kit. Sie zeigt den Prüfbericht ohne erhöhte Rechte an. Änderungen am System werden über Polkit bestätigt. Die persönliche SV9-Empfehlung ändert ausschließlich die Eingabeeinstellungen des angemeldeten Benutzers.
+
+| Befehl | Wirkung |
+|---|---|
+| `zenit manage plan` | Lokaler JSON-Bericht mit aktiven Modulen, fehlenden und installierten Paketen sowie letztem Installationssatz |
+| `sudo zenit manage apply` | Hardware erneut prüfen, fehlende Pakete installieren und eindeutige unterstützte Module für ungebundene Geräte laden |
+| `sudo zenit manage enable` | Systemweite Automatik aktivieren. Erste Prüfung nach rund zwei Minuten, danach alle sechs Stunden |
+| `sudo zenit manage disable` | Weitere automatische Installationen stoppen |
+| `sudo zenit manage profile-off` | Die spezielle SV9-Treiberaktivierung aussetzen. Mit `profile-on` wieder einschalten |
+| `sudo zenit manage rollback` | Automatik stoppen und die zuletzt von Zenit hinzugefügten Pakete bei unverändertem Versionsstand entfernen |
+
+Die Automatik ist anfangs ausgeschaltet. Sie verwendet die bereits eingerichteten APT-Quellen und die lokalen Paketlisten. Für viele Funk- und Grafikgeräte ist die Debian-Komponente non-free-firmware erforderlich. Zenit verändert keine Paketquellen. Bei fehlenden Kandidaten die Paketquellen prüfen und die Listen aktualisieren. Das Protokoll ist unter `journalctl -u zenit-auto.service` zu finden.
+
+Die Zuordnung in [manage.rs](src/manage.rs) umfasst ausgewählte Intel-, AMD-, Realtek-, Broadcom-, Qualcomm- und MediaTek-Module, Intel-SOF und Mesa. Zenit identifiziert Geräte über gebundene Treiber oder eindeutige Modul-Aliasse. Andere Geräte können im Bericht erscheinen, ohne dass ein Paket empfohlen wird. Ein vorhandenes Paket garantiert keine funktionierende Hardware.
+
+Vor einer Paketänderung prüft Zenit eine APT-Simulation. Zusätzliche Paketänderungen einschließlich neuer Abhängigkeiten erfordern eine manuelle Prüfung. Zenit ersetzt keine geladenen Treiber und flasht kein BIOS oder Geräte-ROM. Firmwaredateien aus Paketen werden gegebenenfalls erst beim nächsten Start geladen. Vor der Rücknahme wichtige Daten sichern und den Zugang zu einem alternativen Netzwerk prüfen. Eine Rücknahme entfernt weder frühere Pakete noch laufende Module. Der letzte Installationssatz liegt in /var/lib/zenit/last.json.

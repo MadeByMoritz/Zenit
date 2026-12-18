@@ -3,4 +3,8 @@ if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
     udevadm control --reload || true
 fi
+if [ "$1" = purge ]; then
+    rm -f /var/lib/zenit/automatic /var/lib/zenit/no-sv9 /var/lib/zenit/last.json /var/lib/zenit/last.json.tmp
+    rmdir /var/lib/zenit 2>/dev/null || true
+fi
 exit 0

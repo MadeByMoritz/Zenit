@@ -61,7 +61,13 @@ fn check(sys: &Path, apply: bool, load: impl FnOnce() -> io::Result<()>) -> io::
     Ok(before)
 }
 
+pub(super) fn supported() -> Result<bool, String> {
+    probe(Path::new("/sys"))
+        .map(|s| !matches!(s, State::Unsupported | State::Absent))
+        .map_err(|e| e.to_string())
+}
 pub(super) fn run(json: bool, apply: bool) -> Result<(), String> {
+    let apply = apply && !Path::new(super::manage::DISABLED).exists();
     let state = check(Path::new("/sys"), apply, || {
         let status = Command::new("/usr/sbin/modprobe")
             .env_clear()

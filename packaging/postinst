@@ -2,6 +2,7 @@
 set -e
 if [ "$1" = configure ] && [ -d /run/systemd/system ] && ! systemd-detect-virt --chroot; then
     systemctl daemon-reload
+    if [ -f /var/lib/zenit/automatic ]; then systemctl enable --now zenit-auto.timer; fi
     udevadm control --reload || true
     systemctl start zenit-touchpad.service || echo 'Check journalctl -u zenit-touchpad.service' >&2
 fi

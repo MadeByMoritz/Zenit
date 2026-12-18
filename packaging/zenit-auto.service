@@ -1,0 +1,10 @@
+[Unit]
+Description=Install missing Zenit hardware support
+After=network-online.target apt-daily.service apt-daily-upgrade.service
+ConditionPathExists=/var/lib/zenit/automatic
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/zenit manage automatic
+TimeoutStartSec=infinity
+Nice=10
