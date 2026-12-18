@@ -1,0 +1,1674 @@
+use serde::Serialize;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::Read;
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command as ProcessCommand, ExitCode, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn main() -> ExitCode {
+    match parse_args(std::env::args().skip(1).collect()) {
+        Ok(Command::Help) => exit_after_output(print_help()),
+        Ok(Command::Version) => exit_after_output(write_stdout(|output| {
+            writeln!(output, "zenit {}", env!("CARGO_PKG_VERSION"))
+        })),
+        Ok(Command::Inventory {
+            json,
+            include_hardware_ids,
+        }) => match print_inventory(json, include_hardware_ids) {
+            Ok(code) => code,
+            Err(message) => {
+                eprintln!("zenit: {message}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(Command::Firmware { json }) => match print_firmware(json) {
+            Ok(code) => code,
+            Err(message) => {
+                eprintln!("zenit: {message}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(Command::Diagnose { json }) => match print_diagnostics(json) {
+            Ok(code) => code,
+            Err(message) => {
+                eprintln!("zenit: {message}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(Command::Packages { json }) => match print_packages(json) {
+            Ok(code) => code,
+            Err(message) => {
+                eprintln!("zenit: {message}");
+                ExitCode::FAILURE
+            }
+        },
+        Err(message) => {
+            eprintln!("zenit: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn exit_after_output(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("zenit: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn write_stdout(write_output: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> Result<(), String> {
+    let stdout = io::stdout();
+    let mut output = BufWriter::new(stdout.lock());
+    match write_output(&mut output).and_then(|()| output.flush()) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(format!("stdout write failed: {error}")),
+    }
+}
+
+enum Command {
+    Help,
+    Version,
+    Firmware {
+        json: bool,
+    },
+    Diagnose {
+        json: bool,
+    },
+    Packages {
+        json: bool,
+    },
+    Inventory {
+        json: bool,
+        include_hardware_ids: bool,
+    },
+}
+
+fn parse_args(args: Vec<String>) -> Result<Command, String> {
+    let mut args = args.into_iter();
+    let Some(command) = args.next() else {
+        return Ok(Command::Help);
+    };
+
+    match command.as_str() {
+        "--help" | "-h" if args.next().is_none() => Ok(Command::Help),
+        "--version" | "-V" if args.next().is_none() => Ok(Command::Version),
+        "firmware" => {
+            let mut json = false;
+            for argument in args {
+                match argument.as_str() {
+                    "--json" if !json => json = true,
+                    _ => return Err(usage()),
+                }
+            }
+            Ok(Command::Firmware { json })
+        }
+        "diagnose" => {
+            let mut json = false;
+            for argument in args {
+                match argument.as_str() {
+                    "--json" if !json => json = true,
+                    _ => return Err(usage()),
+                }
+            }
+            Ok(Command::Diagnose { json })
+        }
+        "packages" => {
+            let mut json = false;
+            for argument in args {
+                match argument.as_str() {
+                    "--json" if !json => json = true,
+                    _ => return Err(usage()),
+                }
+            }
+            Ok(Command::Packages { json })
+        }
+        "inventory" => {
+            let mut json = false;
+            let mut include_hardware_ids = false;
+            for argument in args {
+                match argument.as_str() {
+                    "--json" if !json => json = true,
+                    "--include-hardware-ids" if !include_hardware_ids => {
+                        include_hardware_ids = true
+                    }
+                    _ => return Err(usage()),
+                }
+            }
+            Ok(Command::Inventory {
+                json,
+                include_hardware_ids,
+            })
+        }
+        _ => Err(usage()),
+    }
+}
+
+fn usage() -> String {
+    "usage: zenit [--help|--version|inventory [--json] [--include-hardware-ids]|firmware [--json]|diagnose [--json]|packages [--json]]"
+        .to_owned()
+}
+
+fn print_inventory(as_json: bool, include_hardware_ids: bool) -> Result<ExitCode, String> {
+    let inventory = collect_host_inventory(include_hardware_ids)
+        .map_err(|error| format!("hardware inventory failed: {error}"))?;
+
+    if as_json {
+        let json = serde_json::to_vec_pretty(&inventory)
+            .map_err(|error| format!("could not serialize JSON output: {error}"))?;
+        write_stdout(|output| {
+            output.write_all(&json)?;
+            output.write_all(b"\n")
+        })?;
+    } else {
+        write_stdout(|output| {
+            writeln!(
+                output,
+                "Zenit hardware inventory ({})",
+                inventory.schema_version
+            )?;
+            for device in &inventory.devices {
+                let name = device.name.as_deref().unwrap_or("unknown device");
+                let driver = device.driver.as_deref().unwrap_or("no driver bound");
+                let candidates = if device.candidate_drivers.is_empty() {
+                    "none".to_owned()
+                } else {
+                    device.candidate_drivers.join(", ")
+                };
+                let blacklisted = if device.blacklisted_candidates.is_empty() {
+                    "none".to_owned()
+                } else {
+                    device.blacklisted_candidates.join(", ")
+                };
+                writeln!(
+                    output,
+                    "{} {}: {name} [vendor={}, product={}, class={}, driver={driver}, candidates={candidates}, explicitly_blacklisted={blacklisted}]",
+                    device.source,
+                    device.id,
+                    device.vendor_id.as_deref().unwrap_or("unknown"),
+                    device.product_id.as_deref().unwrap_or("unknown"),
+                    device.class.as_deref().unwrap_or("unknown"),
+                )?;
+            }
+            if inventory.devices.is_empty() {
+                writeln!(
+                    output,
+                    "No devices found in the sysfs buses and classes Zenit scans."
+                )?;
+            }
+            for resolution in &inventory.module_resolutions {
+                let state = if resolution.built_in {
+                    "built-in"
+                } else if resolution.available {
+                    "module files available"
+                } else {
+                    "not resolved"
+                };
+                let blacklist = if resolution.blacklisted {
+                    "; explicitly blacklisted"
+                } else {
+                    ""
+                };
+                let dependencies = if resolution.dependencies.is_empty() {
+                    "none".to_owned()
+                } else {
+                    resolution.dependencies.join(", ")
+                };
+                let blacklisted_dependencies = if resolution.blacklisted_dependencies.is_empty() {
+                    "none".to_owned()
+                } else {
+                    resolution.blacklisted_dependencies.join(", ")
+                };
+                writeln!(
+                    output,
+                    "candidate module {}: {state}{blacklist} [dependencies={dependencies}, blacklisted_dependencies={blacklisted_dependencies}]",
+                    resolution.module
+                )?;
+            }
+            for sensor in &inventory.temperature_sensors {
+                writeln!(
+                    output,
+                    "temperature sensor {} {}: {} millidegrees_celsius",
+                    sensor.source,
+                    sensor.name.as_deref().unwrap_or("unknown"),
+                    sensor.temperature_millicelsius
+                )?;
+            }
+            Ok(())
+        })?;
+        for warning in &inventory.warnings {
+            eprintln!("warning: {warning}");
+        }
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
+
+fn collect_host_inventory(
+    include_hardware_ids: bool,
+) -> Result<zenit::Inventory, zenit::InventoryError> {
+    let mut inventory = if include_hardware_ids {
+        zenit::collect_inventory_with_hardware_ids(Path::new("/sys"))?
+    } else {
+        zenit::collect_inventory(Path::new("/sys"))?
+    };
+    add_local_driver_candidates(&mut inventory);
+    Ok(inventory)
+}
+
+fn add_local_driver_candidates(inventory: &mut zenit::Inventory) {
+    let result = kernel_module_directory().and_then(|module_directory| {
+        let aliases_path = module_directory.join("modules.alias");
+        let metadata = std::fs::metadata(&aliases_path)?;
+        if metadata.len() > 64 * 1024 * 1024 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "module alias database is too large",
+            ));
+        }
+        std::fs::read_to_string(aliases_path)
+    });
+
+    match result {
+        Ok(aliases) => {
+            zenit::apply_module_alias_database(inventory, &aliases);
+            add_builtin_driver_candidates(inventory);
+            add_module_dependency_evidence(inventory);
+            add_blacklisted_candidate_evidence(inventory);
+        }
+        Err(_) => inventory.warnings.push(
+            "The local kernel module alias database is unavailable; driver candidates were not resolved."
+                .to_owned(),
+        ),
+    }
+}
+
+fn add_blacklisted_candidate_evidence(inventory: &mut zenit::Inventory) {
+    if !inventory
+        .devices
+        .iter()
+        .any(|device| !device.candidate_drivers.is_empty())
+    {
+        return;
+    }
+
+    let Some(modprobe) = ["/usr/sbin/modprobe", "/sbin/modprobe"]
+        .into_iter()
+        .find(|path| Path::new(path).is_file())
+    else {
+        inventory.warnings.push(
+            "modprobe is unavailable; driver-candidate blacklist status was not checked."
+                .to_owned(),
+        );
+        return;
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    match run_bounded_command_with_limit(
+        modprobe,
+        &["--showconfig"],
+        deadline,
+        8 * 1024 * 1024,
+    ) {
+        Ok(output) if output.status.success() => match String::from_utf8(output.stdout) {
+            Ok(configuration) => zenit::apply_module_blacklist(inventory, &configuration),
+            Err(_) => inventory.warnings.push(
+                "The local modprobe configuration could not be decoded; blacklist status was not checked."
+                    .to_owned(),
+            ),
+        },
+        _ => inventory.warnings.push(
+            "The local modprobe configuration could not be read; blacklist status was not checked."
+                .to_owned(),
+        ),
+    }
+}
+
+fn add_module_dependency_evidence(inventory: &mut zenit::Inventory) {
+    let modules: BTreeSet<_> = inventory
+        .devices
+        .iter()
+        .flat_map(|device| device.candidate_drivers.iter().cloned())
+        .filter(|module| zenit::is_valid_module_name(module))
+        .collect();
+    if modules.is_empty() {
+        return;
+    }
+
+    let Some(modprobe) = ["/usr/sbin/modprobe", "/sbin/modprobe"]
+        .into_iter()
+        .find(|path| Path::new(path).is_file())
+    else {
+        inventory.warnings.push(
+            "modprobe is unavailable; candidate module dependency resolution was not checked."
+                .to_owned(),
+        );
+        return;
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    for (index, module) in modules.into_iter().enumerate() {
+        if index >= 128 || Instant::now() >= deadline {
+            inventory.warnings.push(
+                "Candidate module dependency lookup reached its time or module limit; some candidates may be unchecked."
+                    .to_owned(),
+            );
+            break;
+        }
+
+        match run_bounded_command(modprobe, &["--show-depends", &module], deadline) {
+            Ok(output) if output.status.success() => {
+                if let Some(resolution) = parse_module_resolution(&module, &output.stdout) {
+                    inventory.module_resolutions.push(resolution);
+                } else {
+                    inventory.warnings.push(
+                        "A candidate module dependency result could not be interpreted."
+                            .to_owned(),
+                    );
+                }
+            }
+            _ => inventory.warnings.push(
+                "A candidate module dependency query failed; that candidate's availability is unknown."
+                    .to_owned(),
+            ),
+        }
+    }
+}
+
+fn parse_module_resolution(
+    requested_module: &str,
+    output: &[u8],
+) -> Option<zenit::ModuleResolution> {
+    if !zenit::is_valid_module_name(requested_module) {
+        return None;
+    }
+    let output = std::str::from_utf8(output).ok()?;
+    let requested = normalize_module_name(requested_module);
+    let mut available = false;
+    let mut built_in = false;
+    let mut dependencies = BTreeSet::new();
+
+    for line in output.lines() {
+        let mut fields = line.split_ascii_whitespace();
+        match (fields.next(), fields.next(), fields.next()) {
+            (Some("builtin"), Some(module), None) if zenit::is_valid_module_name(module) => {
+                let module = normalize_module_name(module);
+                if module == requested {
+                    available = true;
+                    built_in = true;
+                } else {
+                    dependencies.insert(module);
+                }
+            }
+            (Some("insmod"), Some(path), _) => {
+                let Some(module) = module_name_from_path(path) else {
+                    continue;
+                };
+                if module == requested {
+                    available = true;
+                } else {
+                    dependencies.insert(module);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Some(zenit::ModuleResolution {
+        module: requested_module.to_owned(),
+        available,
+        built_in,
+        blacklisted: false,
+        dependencies: dependencies.into_iter().collect(),
+        blacklisted_dependencies: Vec::new(),
+    })
+}
+
+fn module_name_from_path(path: &str) -> Option<String> {
+    if !Path::new(path).is_absolute() {
+        return None;
+    }
+    let file_name = Path::new(path).file_name()?.to_str()?;
+    let module_file = [".ko.zst", ".ko.xz", ".ko.gz", ".ko.lz4", ".ko"]
+        .into_iter()
+        .find_map(|extension| file_name.strip_suffix(extension))?;
+    zenit::is_valid_module_name(module_file).then(|| normalize_module_name(module_file))
+}
+
+fn print_firmware(as_json: bool) -> Result<ExitCode, String> {
+    let report = collect_firmware_report();
+    if as_json {
+        let json = serde_json::to_vec_pretty(&report)
+            .map_err(|error| format!("could not serialize JSON output: {error}"))?;
+        write_stdout(|output| {
+            output.write_all(&json)?;
+            output.write_all(b"\n")
+        })?;
+    } else {
+        write_stdout(|output| {
+            writeln!(
+                output,
+                "Zenit firmware inventory ({})",
+                report.schema_version
+            )?;
+            writeln!(
+                output,
+                "CPU microcode: {} processors, revisions {}",
+                report.cpu_microcode.processor_count,
+                if report.cpu_microcode.revisions.is_empty() {
+                    "not exposed".to_owned()
+                } else {
+                    report.cpu_microcode.revisions.join(", ")
+                }
+            )?;
+            writeln!(
+                output,
+                "UEFI Secure Boot: {}",
+                secure_boot_label(report.secure_boot_enabled)
+            )?;
+            writeln!(
+                output,
+                "Kernel lockdown: {}",
+                report
+                    .kernel_lockdown_mode
+                    .as_deref()
+                    .unwrap_or("not exposed")
+            )?;
+            for module in &report.modules {
+                if !module.metadata_available {
+                    writeln!(output, "{}: module metadata unavailable", module.module)?;
+                    continue;
+                }
+                if module.files.is_empty() {
+                    writeln!(output, "{}: no firmware declarations", module.module)?;
+                    continue;
+                }
+                for firmware in &module.files {
+                    writeln!(
+                        output,
+                        "{}: {} ({})",
+                        module.module,
+                        firmware.name,
+                        if firmware.present {
+                            "present"
+                        } else {
+                            "not found"
+                        }
+                    )?;
+                }
+            }
+            Ok(())
+        })?;
+        for warning in &report.warnings {
+            eprintln!("warning: {warning}");
+        }
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
+
+fn collect_firmware_report() -> zenit::FirmwareInventory {
+    let platform = collect_firmware_platform_evidence();
+    let inventory = match collect_host_inventory(false) {
+        Ok(inventory) => inventory,
+        Err(_) => {
+            let mut warnings = vec!["The sysfs hardware inventory could not be read.".to_owned()];
+            warnings.extend(platform.warnings);
+            return zenit::FirmwareInventory {
+                schema_version: zenit::FIRMWARE_SCHEMA,
+                cpu_microcode: platform.cpu_microcode,
+                secure_boot_enabled: platform.secure_boot_enabled,
+                kernel_lockdown_mode: platform.kernel_lockdown_mode,
+                modules: Vec::new(),
+                warnings,
+            };
+        }
+    };
+    firmware_report_for_inventory(&inventory, platform)
+}
+
+struct FirmwarePlatformEvidence {
+    cpu_microcode: zenit::CpuMicrocode,
+    secure_boot_enabled: Option<bool>,
+    kernel_lockdown_mode: Option<String>,
+    warnings: Vec<String>,
+}
+
+fn collect_firmware_platform_evidence() -> FirmwarePlatformEvidence {
+    let mut warnings = Vec::new();
+    let cpuinfo = read_bounded_file(Path::new("/proc/cpuinfo"))
+        .and_then(|contents| String::from_utf8(contents).ok());
+    let cpu_microcode = if let Some(cpuinfo) = cpuinfo {
+        let microcode = zenit::parse_cpu_microcode(&cpuinfo);
+        if microcode.revisions.is_empty() {
+            warnings.push("No CPU microcode revision was exposed by /proc/cpuinfo.".to_owned());
+        }
+        microcode
+    } else {
+        warnings.push("CPU microcode evidence could not be read from /proc/cpuinfo.".to_owned());
+        zenit::CpuMicrocode {
+            processor_count: 0,
+            revisions: Vec::new(),
+        }
+    };
+
+    let secure_boot = read_bounded_file(Path::new(
+        "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c",
+    ))
+    .as_deref()
+    .and_then(zenit::parse_uefi_boolean_variable);
+    if secure_boot.is_none() {
+        warnings
+            .push("Secure Boot state was not exposed by the EFI variable filesystem.".to_owned());
+    }
+    let kernel_lockdown_mode = read_bounded_file(Path::new("/sys/kernel/security/lockdown"))
+        .and_then(|contents| String::from_utf8(contents).ok())
+        .and_then(|contents| zenit::parse_kernel_lockdown_mode(&contents));
+
+    FirmwarePlatformEvidence {
+        cpu_microcode,
+        secure_boot_enabled: secure_boot,
+        kernel_lockdown_mode,
+        warnings,
+    }
+}
+
+fn secure_boot_label(enabled: Option<bool>) -> &'static str {
+    match enabled {
+        Some(true) => "enabled",
+        Some(false) => "disabled",
+        None => "not exposed",
+    }
+}
+
+fn firmware_report_for_inventory(
+    inventory: &zenit::Inventory,
+    platform: FirmwarePlatformEvidence,
+) -> zenit::FirmwareInventory {
+    let mut module_names = BTreeSet::new();
+    for device in &inventory.devices {
+        if let Some(module) = device.driver_module.as_deref() {
+            if zenit::is_valid_module_name(module) {
+                module_names.insert(module.to_owned());
+            }
+        }
+        module_names.extend(
+            device
+                .candidate_drivers
+                .iter()
+                .filter(|module| zenit::is_valid_module_name(module))
+                .cloned(),
+        );
+    }
+    for resolution in &inventory.module_resolutions {
+        if zenit::is_valid_module_name(&resolution.module) {
+            module_names.insert(resolution.module.clone());
+        }
+        module_names.extend(
+            resolution
+                .dependencies
+                .iter()
+                .filter(|module| zenit::is_valid_module_name(module))
+                .cloned(),
+        );
+    }
+
+    let mut warnings = inventory.warnings.clone();
+    warnings.extend(platform.warnings);
+    if inventory
+        .devices
+        .iter()
+        .any(|device| device.driver.is_some() && device.driver_module.is_none())
+    {
+        warnings.push(
+            "Firmware metadata is not checked for every bound driver; sysfs does not expose a module link for some drivers."
+                .to_owned(),
+        );
+    }
+    let modinfo = ["/usr/sbin/modinfo", "/sbin/modinfo"]
+        .into_iter()
+        .find(|path| Path::new(path).is_file());
+    let builtin_metadata = read_builtin_metadata();
+    if builtin_metadata.is_none() {
+        warnings.push(
+            "Built-in kernel module metadata was unavailable; some firmware declarations may be missing."
+                .to_owned(),
+        );
+    }
+    let mut modules = Vec::new();
+    let mut timed_out = false;
+    let mut unavailable_metadata = false;
+    let overall_deadline = Instant::now() + Duration::from_secs(3);
+
+    for module in module_names {
+        let builtin_key = normalize_module_name(&module);
+        let metadata = builtin_metadata
+            .as_ref()
+            .and_then(|metadata| {
+                metadata.modules.contains(&builtin_key).then(|| {
+                    metadata
+                        .firmware
+                        .get(&builtin_key)
+                        .cloned()
+                        .unwrap_or_default()
+                })
+            })
+            .or_else(|| {
+                if timed_out || Instant::now() >= overall_deadline {
+                    timed_out = true;
+                    return None;
+                }
+                let Some(modinfo) = modinfo else {
+                    unavailable_metadata = true;
+                    return None;
+                };
+                match query_module_firmware(modinfo, &module, overall_deadline) {
+                    Ok(result) => {
+                        if result.is_none() {
+                            unavailable_metadata = true;
+                        }
+                        result
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                        timed_out = true;
+                        None
+                    }
+                    Err(_) => {
+                        unavailable_metadata = true;
+                        None
+                    }
+                }
+            });
+
+        let files = metadata
+            .as_ref()
+            .map(|names| {
+                names
+                    .iter()
+                    .map(|name| zenit::FirmwareFile {
+                        name: name.clone(),
+                        present: firmware_file_present(name),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        modules.push(zenit::ModuleFirmware {
+            module,
+            metadata_available: metadata.is_some(),
+            files,
+        });
+    }
+
+    if unavailable_metadata {
+        warnings
+            .push("Firmware metadata was unavailable for one or more local modules.".to_owned());
+    }
+    if timed_out {
+        warnings.push(
+            "Firmware metadata lookup reached its time limit; some modules were not checked."
+                .to_owned(),
+        );
+    }
+
+    zenit::FirmwareInventory {
+        schema_version: zenit::FIRMWARE_SCHEMA,
+        cpu_microcode: platform.cpu_microcode,
+        secure_boot_enabled: platform.secure_boot_enabled,
+        kernel_lockdown_mode: platform.kernel_lockdown_mode,
+        modules,
+        warnings,
+    }
+}
+
+#[derive(Serialize)]
+struct DiagnosticsReport {
+    schema_version: &'static str,
+    inventory: zenit::Inventory,
+    firmware: zenit::FirmwareInventory,
+    packages: PackageInventory,
+}
+
+fn print_diagnostics(as_json: bool) -> Result<ExitCode, String> {
+    let inventory = collect_host_inventory(false)
+        .map_err(|error| format!("hardware diagnostics failed: {error}"))?;
+    let firmware = firmware_report_for_inventory(&inventory, collect_firmware_platform_evidence());
+    let packages = collect_package_report(&inventory);
+    let report = DiagnosticsReport {
+        schema_version: "zenit-diagnostics-v1",
+        inventory,
+        firmware,
+        packages,
+    };
+
+    if as_json {
+        let json = serde_json::to_vec_pretty(&report)
+            .map_err(|error| format!("could not serialize JSON diagnostics: {error}"))?;
+        write_stdout(|output| {
+            output.write_all(&json)?;
+            output.write_all(b"\n")
+        })?;
+    } else {
+        let total = report.inventory.devices.len();
+        let temperature_sensors = report.inventory.temperature_sensors.len();
+        let bound = report
+            .inventory
+            .devices
+            .iter()
+            .filter(|device| device.driver.is_some())
+            .count();
+        let candidate_devices = report
+            .inventory
+            .devices
+            .iter()
+            .filter(|device| !device.candidate_drivers.is_empty())
+            .count();
+        let blacklisted_modules = report
+            .inventory
+            .module_resolutions
+            .iter()
+            .filter(|module| module.blacklisted)
+            .count();
+        let blacklisted_dependencies = report
+            .inventory
+            .module_resolutions
+            .iter()
+            .map(|module| module.blacklisted_dependencies.len())
+            .sum::<usize>();
+        let resolved_modules = report
+            .inventory
+            .module_resolutions
+            .iter()
+            .filter(|module| module.available)
+            .count();
+        let unresolved = report
+            .inventory
+            .devices
+            .iter()
+            .filter(|device| device.driver.is_none() && device.candidate_drivers.is_empty())
+            .count();
+        let firmware_files: Vec<_> = report
+            .firmware
+            .modules
+            .iter()
+            .flat_map(|module| &module.files)
+            .collect();
+        let package_owned_modules = report
+            .packages
+            .modules
+            .iter()
+            .filter(|module| module.source == "dpkg-owned")
+            .count();
+        write_stdout(|output| {
+            writeln!(output, "Zenit diagnostics ({})", report.schema_version)?;
+            writeln!(output, "sysfs entries: {total}")?;
+            writeln!(output, "temperature sensor readings: {temperature_sensors}")?;
+            writeln!(output, "bound driver entries: {bound}")?;
+            writeln!(
+                output,
+                "entries with local driver candidates: {candidate_devices}"
+            )?;
+            writeln!(
+                output,
+                "candidate modules with explicit blacklist directives: {blacklisted_modules}"
+            )?;
+            writeln!(
+                output,
+                "dependencies with explicit blacklist directives: {blacklisted_dependencies}"
+            )?;
+            writeln!(
+                output,
+                "candidate modules with local dependency resolution: {resolved_modules}/{}",
+                report.inventory.module_resolutions.len()
+            )?;
+            writeln!(
+                output,
+                "entries without a driver candidate: {unresolved} (not classified as unsupported)"
+            )?;
+            writeln!(
+                output,
+                "declared firmware files: {} present, {} not found",
+                firmware_files.iter().filter(|file| file.present).count(),
+                firmware_files.iter().filter(|file| !file.present).count()
+            )?;
+            writeln!(
+                output,
+                "kernel modules with dpkg package provenance: {package_owned_modules}"
+            )?;
+            writeln!(
+                output,
+                "CPU microcode revisions: {}",
+                if report.firmware.cpu_microcode.revisions.is_empty() {
+                    "not exposed".to_owned()
+                } else {
+                    report.firmware.cpu_microcode.revisions.join(", ")
+                }
+            )?;
+            writeln!(
+                output,
+                "UEFI Secure Boot: {}",
+                secure_boot_label(report.firmware.secure_boot_enabled)
+            )?;
+            writeln!(
+                output,
+                "Kernel lockdown: {}",
+                report
+                    .firmware
+                    .kernel_lockdown_mode
+                    .as_deref()
+                    .unwrap_or("not exposed")
+            )
+        })?;
+        for warning in report
+            .inventory
+            .warnings
+            .iter()
+            .chain(report.firmware.warnings.iter())
+            .chain(report.packages.warnings.iter())
+        {
+            eprintln!("warning: {warning}");
+        }
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
+
+#[derive(Serialize)]
+struct PackageInventory {
+    schema_version: &'static str,
+    modules: Vec<ModulePackage>,
+    warnings: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct ModulePackage {
+    module: String,
+    source: &'static str,
+    packages: Vec<String>,
+}
+
+fn print_packages(as_json: bool) -> Result<ExitCode, String> {
+    let inventory = collect_host_inventory(false)
+        .map_err(|error| format!("kernel module inventory failed: {error}"))?;
+    let report = collect_package_report(&inventory);
+
+    if as_json {
+        let json = serde_json::to_vec_pretty(&report)
+            .map_err(|error| format!("could not serialize package report: {error}"))?;
+        write_stdout(|output| {
+            output.write_all(&json)?;
+            output.write_all(b"\n")
+        })?;
+    } else {
+        write_stdout(|output| {
+            writeln!(
+                output,
+                "Zenit kernel module package evidence ({})",
+                report.schema_version
+            )?;
+            for module in &report.modules {
+                let packages = if module.packages.is_empty() {
+                    "no dpkg owner".to_owned()
+                } else {
+                    module.packages.join(", ")
+                };
+                writeln!(output, "{}: {} ({packages})", module.module, module.source)?;
+            }
+            Ok(())
+        })?;
+        for warning in &report.warnings {
+            eprintln!("warning: {warning}");
+        }
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
+
+fn collect_package_report(inventory: &zenit::Inventory) -> PackageInventory {
+    let mut module_names = BTreeSet::new();
+    for device in &inventory.devices {
+        if let Some(module) = device.driver_module.as_deref() {
+            if zenit::is_valid_module_name(module) {
+                module_names.insert(module.to_owned());
+            }
+        }
+        module_names.extend(
+            device
+                .candidate_drivers
+                .iter()
+                .filter(|module| zenit::is_valid_module_name(module))
+                .cloned(),
+        );
+    }
+    for resolution in &inventory.module_resolutions {
+        if zenit::is_valid_module_name(&resolution.module) {
+            module_names.insert(resolution.module.clone());
+        }
+        module_names.extend(
+            resolution
+                .dependencies
+                .iter()
+                .filter(|module| zenit::is_valid_module_name(module))
+                .cloned(),
+        );
+    }
+
+    let builtin_modules = read_builtin_metadata().map(|metadata| metadata.modules);
+    let modinfo = ["/usr/sbin/modinfo", "/sbin/modinfo"]
+        .into_iter()
+        .find(|path| Path::new(path).is_file());
+    let dpkg_query = ["/usr/bin/dpkg-query", "/bin/dpkg-query"]
+        .into_iter()
+        .find(|path| Path::new(path).is_file());
+    let modules_directory = kernel_module_directory().ok();
+    let mut warnings = inventory.warnings.clone();
+    let mut records = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut timed_out = false;
+
+    for module in module_names {
+        let key = normalize_module_name(&module);
+        if builtin_modules
+            .as_ref()
+            .is_some_and(|builtins| builtins.contains(&key))
+        {
+            records.push(ModulePackage {
+                module,
+                source: "built-in",
+                packages: Vec::new(),
+            });
+            continue;
+        }
+
+        let Some(modinfo) = modinfo else {
+            warnings.push(
+                "modinfo is unavailable; module package provenance was not checked.".to_owned(),
+            );
+            records.push(ModulePackage {
+                module,
+                source: "unavailable",
+                packages: Vec::new(),
+            });
+            continue;
+        };
+        if Instant::now() >= deadline {
+            timed_out = true;
+            records.push(ModulePackage {
+                module,
+                source: "not-checked",
+                packages: Vec::new(),
+            });
+            continue;
+        }
+
+        let module_path = match run_bounded_command(modinfo, &["-n", &module], deadline) {
+            Ok(output) if output.status.success() => String::from_utf8(output.stdout)
+                .ok()
+                .map(|path| path.trim().to_owned())
+                .filter(|path| !path.is_empty()),
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                timed_out = true;
+                None
+            }
+            _ => None,
+        };
+        let Some(module_path) = module_path else {
+            records.push(ModulePackage {
+                module,
+                source: "metadata-unavailable",
+                packages: Vec::new(),
+            });
+            continue;
+        };
+        if module_path == "(builtin)" {
+            records.push(ModulePackage {
+                module,
+                source: "built-in",
+                packages: Vec::new(),
+            });
+            continue;
+        }
+        let path = Path::new(&module_path);
+        let path_is_local = modules_directory
+            .as_deref()
+            .is_some_and(|root| is_local_module_path(path, root));
+        if !path_is_local || !path.is_file() {
+            records.push(ModulePackage {
+                module,
+                source: "module-file-unavailable",
+                packages: Vec::new(),
+            });
+            continue;
+        }
+        let Some(dpkg_query) = dpkg_query else {
+            warnings.push(
+                "dpkg-query is unavailable; module package owners were not checked.".to_owned(),
+            );
+            records.push(ModulePackage {
+                module,
+                source: "module-file-present",
+                packages: Vec::new(),
+            });
+            continue;
+        };
+        if Instant::now() >= deadline {
+            timed_out = true;
+            records.push(ModulePackage {
+                module,
+                source: "not-checked",
+                packages: Vec::new(),
+            });
+            continue;
+        }
+        let packages = match run_bounded_command(dpkg_query, &["-S", &module_path], deadline) {
+            Ok(output) if output.status.success() => parse_package_owners(&output.stdout),
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                timed_out = true;
+                Vec::new()
+            }
+            _ => Vec::new(),
+        };
+        records.push(ModulePackage {
+            module,
+            source: if packages.is_empty() {
+                "module-file-present"
+            } else {
+                "dpkg-owned"
+            },
+            packages,
+        });
+    }
+
+    if timed_out {
+        warnings.push(
+            "Kernel module package lookup reached its time limit; some entries were not checked."
+                .to_owned(),
+        );
+    }
+
+    PackageInventory {
+        schema_version: "zenit-packages-v1",
+        modules: records,
+        warnings,
+    }
+}
+
+fn parse_package_owners(output: &[u8]) -> Vec<String> {
+    let mut packages = output
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| std::str::from_utf8(line).ok())
+        .filter_map(|line| line.split_once(": ").map(|(package, _)| package.trim()))
+        .filter(|package| {
+            !package.is_empty()
+                && package.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-' | b':')
+                })
+        })
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    packages.sort_unstable();
+    packages.dedup();
+    packages
+}
+
+fn query_module_firmware(
+    modinfo: &str,
+    module: &str,
+    overall_deadline: Instant,
+) -> std::io::Result<Option<Vec<String>>> {
+    if !zenit::is_valid_module_name(module) {
+        return Ok(None);
+    }
+    let output = run_bounded_command(modinfo, &["-F", "firmware", module], overall_deadline)?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+
+    let mut firmware_names = output
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| std::str::from_utf8(line).ok())
+        .map(str::trim)
+        .filter(|name| zenit::valid_firmware_name(name))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    firmware_names.sort_unstable();
+    firmware_names.dedup();
+    Ok(Some(firmware_names))
+}
+
+struct BuiltinMetadata {
+    modules: HashSet<String>,
+    firmware: HashMap<String, Vec<String>>,
+}
+
+fn read_builtin_metadata() -> Option<BuiltinMetadata> {
+    let directory = kernel_module_directory().ok()?;
+    let modules_path = directory.join("modules.builtin");
+    let modinfo_path = directory.join("modules.builtin.modinfo");
+    let modules_data = read_bounded_file(&modules_path)?;
+    let modinfo_data = read_bounded_file(&modinfo_path)?;
+    parse_builtin_metadata(&modules_data, &modinfo_data)
+}
+
+fn parse_builtin_metadata(modules_data: &[u8], modinfo_data: &[u8]) -> Option<BuiltinMetadata> {
+    let modules = std::str::from_utf8(modules_data)
+        .ok()?
+        .lines()
+        .filter_map(|path| Path::new(path).file_stem()?.to_str())
+        .filter(|module| zenit::is_valid_module_name(module))
+        .map(normalize_module_name)
+        .collect();
+
+    let mut firmware = HashMap::<String, Vec<String>>::new();
+    for record in modinfo_data.split(|byte| *byte == 0) {
+        let Ok(record) = std::str::from_utf8(record) else {
+            continue;
+        };
+        let Some((key, value)) = record.split_once('=') else {
+            continue;
+        };
+        let Some((module, field)) = key.rsplit_once('.') else {
+            continue;
+        };
+        if field == "firmware"
+            && zenit::is_valid_module_name(module)
+            && zenit::valid_firmware_name(value)
+        {
+            firmware
+                .entry(normalize_module_name(module))
+                .or_default()
+                .push(value.to_owned());
+        }
+    }
+    for names in firmware.values_mut() {
+        names.sort_unstable();
+        names.dedup();
+    }
+
+    Some(BuiltinMetadata { modules, firmware })
+}
+
+fn read_bounded_file(path: &Path) -> Option<Vec<u8>> {
+    read_bounded_file_with_limit(path, 64 * 1024 * 1024)
+}
+
+fn read_bounded_file_with_limit(path: &Path, max_bytes: usize) -> Option<Vec<u8>> {
+    let metadata = std::fs::metadata(path).ok()?;
+    if metadata.len() > max_bytes as u64 {
+        return None;
+    }
+    let mut contents = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut contents)
+        .ok()?;
+    (contents.len() <= max_bytes).then_some(contents)
+}
+
+fn kernel_module_directory() -> std::io::Result<PathBuf> {
+    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease")?;
+    let release = release.trim();
+    if !is_safe_kernel_release(release) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid kernel release",
+        ));
+    }
+    Ok(Path::new("/lib/modules").join(release))
+}
+
+fn is_safe_kernel_release(release: &str) -> bool {
+    !release.is_empty()
+        && release.len() <= 128
+        && release
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-'))
+        && Path::new(release)
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+}
+
+fn is_local_module_path(path: &Path, modules_directory: &Path) -> bool {
+    path.is_absolute()
+        && path.starts_with(modules_directory)
+        && path.components().all(|component| {
+            matches!(
+                component,
+                std::path::Component::RootDir | std::path::Component::Normal(_)
+            )
+        })
+}
+
+fn normalize_module_name(module: &str) -> String {
+    module.replace('-', "_")
+}
+
+fn firmware_file_present(name: &str) -> bool {
+    firmware_file_present_in(
+        name,
+        &[Path::new("/lib/firmware"), Path::new("/usr/lib/firmware")],
+    )
+}
+
+fn firmware_file_present_in(name: &str, roots: &[&Path]) -> bool {
+    if !zenit::valid_firmware_name(name) {
+        return false;
+    }
+    roots.iter().any(|root| {
+        let path = root.join(name);
+        path.is_file()
+            || [".xz", ".zst", ".gz"].iter().any(|suffix| {
+                let mut compressed = path.as_os_str().to_os_string();
+                compressed.push(suffix);
+                Path::new(&compressed).is_file()
+            })
+    })
+}
+
+fn add_builtin_driver_candidates(inventory: &mut zenit::Inventory) {
+    let mut device_indexes = std::collections::HashMap::<String, Vec<usize>>::new();
+    for (index, device) in inventory.devices.iter().enumerate() {
+        if device.driver.is_none() && device.candidate_drivers.is_empty() {
+            if let Some(modalias) = device
+                .modalias
+                .as_deref()
+                .filter(|value| is_safe_modalias(value))
+            {
+                device_indexes
+                    .entry(modalias.to_owned())
+                    .or_default()
+                    .push(index);
+            }
+        }
+    }
+
+    if device_indexes.is_empty() {
+        return;
+    }
+
+    let Some(modprobe) = ["/usr/sbin/modprobe", "/sbin/modprobe"]
+        .into_iter()
+        .find(|path| Path::new(path).is_file())
+    else {
+        inventory.warnings.push(
+            "modprobe is unavailable; built-in driver candidates could not be resolved.".to_owned(),
+        );
+        return;
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut aliases = device_indexes.into_iter().collect::<Vec<_>>();
+    aliases.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+
+    for (alias_index, (alias, indexes)) in aliases.iter().enumerate() {
+        if alias_index >= 128 || Instant::now() >= deadline {
+            inventory.warnings.push(
+                "Local driver-candidate lookup reached its time or alias limit; some candidates may be missing."
+                    .to_owned(),
+            );
+            break;
+        }
+        match resolve_builtin_alias(modprobe, alias, deadline) {
+            Ok(modules) => {
+                for index in indexes {
+                    inventory.devices[*index].candidate_drivers = modules.clone();
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                inventory
+                    .warnings
+                    .push("The local module alias resolver could not be started.".to_owned());
+                break;
+            }
+            Err(_) => {
+                inventory.warnings.push(
+                    "Some local built-in driver candidates could not be resolved within the safe lookup limits."
+                        .to_owned(),
+                );
+                break;
+            }
+        }
+    }
+}
+
+fn is_safe_modalias(alias: &str) -> bool {
+    !alias.is_empty()
+        && alias.len() <= 4096
+        && alias.is_ascii()
+        && alias.contains(':')
+        && alias.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'_' | b'.' | b'-' | b'+')
+        })
+}
+
+fn resolve_builtin_alias(
+    modprobe: &str,
+    alias: &str,
+    overall_deadline: Instant,
+) -> std::io::Result<Vec<String>> {
+    let output = run_bounded_command(modprobe, &["--resolve-alias", alias], overall_deadline)?;
+    if !output.status.success() {
+        return Ok(Vec::new());
+    }
+    let mut modules = output
+        .stdout
+        .split(|byte| byte.is_ascii_whitespace())
+        .filter_map(|module| std::str::from_utf8(module).ok())
+        .filter(|module| {
+            !module.is_empty()
+                && module
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        })
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    modules.sort_unstable();
+    modules.dedup();
+    Ok(modules)
+}
+
+fn run_bounded_command(
+    program: &str,
+    arguments: &[&str],
+    overall_deadline: Instant,
+) -> std::io::Result<std::process::Output> {
+    run_bounded_command_with_limit(program, arguments, overall_deadline, 1024 * 1024)
+}
+
+fn run_bounded_command_with_limit(
+    program: &str,
+    arguments: &[&str],
+    overall_deadline: Instant,
+    max_output_bytes: usize,
+) -> std::io::Result<std::process::Output> {
+    let mut child = ProcessCommand::new(program)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut stdout = child.stdout.take().ok_or_else(|| {
+        std::io::Error::other("local metadata command did not provide an output stream")
+    })?;
+    let reader = thread::spawn(move || {
+        let mut output = Vec::new();
+        let mut buffer = [0; 8192];
+        let mut exceeded_limit = false;
+        loop {
+            let count = stdout.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            let remaining = max_output_bytes.saturating_sub(output.len());
+            output.extend_from_slice(&buffer[..count.min(remaining)]);
+            exceeded_limit |= count > remaining;
+        }
+        if exceeded_limit {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "local metadata output exceeded its size limit",
+            ))
+        } else {
+            Ok(output)
+        }
+    });
+    let deadline = (Instant::now() + Duration::from_millis(250)).min(overall_deadline);
+
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return Err(error);
+            }
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "local metadata query timed out",
+            ));
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+
+    let stdout = reader
+        .join()
+        .map_err(|_| std::io::Error::other("local metadata output reader failed"))??;
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr: Vec::new(),
+    })
+}
+
+fn print_help() -> Result<(), String> {
+    let help = "Zenit - read-only Linux hardware inventory\n\n\
+         Usage:\n  \
+         zenit inventory [--json] [--include-hardware-ids]\n  \
+         zenit firmware [--json]\n  \
+         zenit diagnose [--json]\n  \
+         zenit packages [--json]\n  \
+         zenit --help\n  \
+         zenit --version\n\n\
+         Inventories devices exposed through sysfs. It does not install drivers\n\
+         or determine whether a device is fully supported. It shows local\n\
+         kernel-module candidates when available. Hardware IDs are redacted\n\
+         unless explicitly requested. The firmware command checks module\n\
+         declarations against files installed locally; it does not install firmware.";
+    write_stdout(|output| writeln!(output, "{help}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unknown_commands() {
+        assert!(parse_args(vec!["install-drivers".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn accepts_json_inventory_command() {
+        assert!(matches!(
+            parse_args(vec![
+                "inventory".to_owned(),
+                "--json".to_owned(),
+                "--include-hardware-ids".to_owned()
+            ]),
+            Ok(Command::Inventory {
+                json: true,
+                include_hardware_ids: true
+            })
+        ));
+    }
+
+    #[test]
+    fn accepts_firmware_json_command_and_rejects_duplicate_flags() {
+        assert!(matches!(
+            parse_args(vec!["firmware".to_owned(), "--json".to_owned()]),
+            Ok(Command::Firmware { json: true })
+        ));
+        assert!(parse_args(vec![
+            "firmware".to_owned(),
+            "--json".to_owned(),
+            "--json".to_owned()
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn accepts_privacy_safe_diagnostics_json_command() {
+        assert!(matches!(
+            parse_args(vec!["diagnose".to_owned(), "--json".to_owned()]),
+            Ok(Command::Diagnose { json: true })
+        ));
+        assert!(parse_args(vec![
+            "diagnose".to_owned(),
+            "--include-hardware-ids".to_owned()
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn accepts_package_provenance_json_command() {
+        assert!(matches!(
+            parse_args(vec!["packages".to_owned(), "--json".to_owned()]),
+            Ok(Command::Packages { json: true })
+        ));
+    }
+
+    #[test]
+    fn package_owner_parser_validates_and_deduplicates_output() {
+        let output = b"linux-image-6.1: /lib/modules/file.ko\n\
+                       linux-image-6.1: /lib/modules/file.ko\n\
+                       bad/package: /lib/modules/evil.ko\n";
+        assert_eq!(
+            parse_package_owners(output),
+            vec!["linux-image-6.1".to_owned()]
+        );
+    }
+
+    #[test]
+    fn parses_module_dependencies_without_exporting_module_paths() {
+        let resolution = parse_module_resolution(
+            "iTCO_wdt",
+            b"insmod /lib/modules/6.1/kernel/drivers/watchdog/iTCO_vendor_support.ko\n\
+              insmod /lib/modules/6.1/kernel/drivers/watchdog/iTCO_wdt.ko.xz\n",
+        )
+        .expect("parse module dependency output");
+        assert!(resolution.available);
+        assert!(!resolution.built_in);
+        assert_eq!(
+            resolution.dependencies,
+            vec!["iTCO_vendor_support".to_owned()]
+        );
+        let json = serde_json::to_string(&resolution).expect("serialize resolution");
+        assert!(!json.contains("/lib/modules"));
+
+        let builtin = parse_module_resolution("acpi_cpufreq", b"builtin acpi_cpufreq\n")
+            .expect("parse built-in module output");
+        assert!(builtin.available);
+        assert!(builtin.built_in);
+    }
+
+    #[test]
+    fn reads_firmware_declarations_from_builtin_metadata_records() {
+        let metadata = parse_builtin_metadata(
+            b"kernel/drivers/example/example-driver.ko\n",
+            b"example_driver.firmware=vendor/example.bin\0example_driver.license=GPL\0",
+        )
+        .expect("parse built-in module metadata");
+        assert!(metadata.modules.contains("example_driver"));
+        assert_eq!(
+            metadata.firmware.get("example_driver"),
+            Some(&vec!["vendor/example.bin".to_owned()])
+        );
+    }
+
+    #[test]
+    fn bounded_file_reads_reject_contents_over_the_limit() {
+        let root = std::env::temp_dir().join(format!(
+            "zenit-bounded-file-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock is after Unix epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).expect("create bounded file fixture");
+        let path = root.join("metadata");
+        std::fs::write(&path, b"abc").expect("write bounded file fixture");
+
+        assert_eq!(
+            read_bounded_file_with_limit(&path, 3),
+            Some(b"abc".to_vec())
+        );
+        assert_eq!(read_bounded_file_with_limit(&path, 2), None);
+
+        std::fs::remove_dir_all(root).expect("remove bounded file fixture");
+    }
+
+    #[test]
+    fn validates_kernel_release_and_module_paths_before_package_queries() {
+        assert!(is_safe_kernel_release("6.17.13-2-pve"));
+        assert!(!is_safe_kernel_release(""));
+        assert!(!is_safe_kernel_release(".."));
+        assert!(!is_safe_kernel_release("../etc"));
+
+        let root = Path::new("/lib/modules/6.1");
+        assert!(is_local_module_path(
+            Path::new("/lib/modules/6.1/kernel/drivers/example.ko"),
+            root
+        ));
+        assert!(!is_local_module_path(Path::new("/etc/passwd"), root));
+        assert!(!is_local_module_path(
+            Path::new("/lib/modules/6.1/../../etc/passwd"),
+            root
+        ));
+    }
+
+    #[test]
+    fn detects_compressed_firmware_files_without_accepting_traversal() {
+        let root = std::env::temp_dir().join(format!(
+            "zenit-firmware-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock is after Unix epoch")
+                .as_nanos()
+        ));
+        let firmware = root.join("vendor/example.bin.zst");
+        std::fs::create_dir_all(firmware.parent().expect("firmware parent"))
+            .expect("create firmware fixture");
+        std::fs::write(&firmware, b"fixture").expect("write compressed firmware fixture");
+
+        assert!(firmware_file_present_in(
+            "vendor/example.bin",
+            &[root.as_path()]
+        ));
+        assert!(!firmware_file_present_in(
+            "../outside.bin",
+            &[root.as_path()]
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove firmware fixture");
+    }
+
+    #[test]
+    fn identifiers_require_explicit_opt_in_and_duplicate_flags_are_rejected() {
+        assert!(matches!(
+            parse_args(vec!["inventory".to_owned()]),
+            Ok(Command::Inventory {
+                json: false,
+                include_hardware_ids: false
+            })
+        ));
+        assert!(parse_args(vec![
+            "inventory".to_owned(),
+            "--json".to_owned(),
+            "--json".to_owned()
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn only_exact_safe_modaliases_are_passed_to_the_builtin_resolver() {
+        assert!(is_safe_modalias("pci:v00008086d00001234"));
+        assert!(!is_safe_modalias(""));
+        assert!(!is_safe_modalias("--help"));
+        assert!(!is_safe_modalias("pci:*"));
+        assert!(!is_safe_modalias("pci:v1234\n--help"));
+    }
+}
