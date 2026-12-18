@@ -30,8 +30,10 @@ pub struct ModuleResolution {
     pub available: bool,
     pub built_in: bool,
     pub blacklisted: bool,
+    pub loaded: Option<bool>,
     pub dependencies: Vec<String>,
     pub blacklisted_dependencies: Vec<String>,
+    pub loaded_dependencies: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -1267,8 +1269,10 @@ mod tests {
                 available: true,
                 built_in: false,
                 blacklisted: false,
+                loaded: None,
                 dependencies: vec!["iTCO_vendor_support".to_owned(), "intel_pmc_bxt".to_owned()],
                 blacklisted_dependencies: Vec::new(),
+                loaded_dependencies: None,
             }],
             warnings: Vec::new(),
         };

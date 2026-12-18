@@ -214,11 +214,27 @@ fn print_inventory(as_json: bool, include_hardware_ids: bool) -> Result<ExitCode
                 } else {
                     ""
                 };
+                let loaded = match resolution.loaded {
+                    Some(true) => "yes",
+                    Some(false) => "no",
+                    None => "unknown",
+                };
                 let dependencies = if resolution.dependencies.is_empty() {
                     "none".to_owned()
                 } else {
                     resolution.dependencies.join(", ")
                 };
+                let loaded_dependencies = resolution
+                    .loaded_dependencies
+                    .as_ref()
+                    .map(|modules| {
+                        if modules.is_empty() {
+                            "none".to_owned()
+                        } else {
+                            modules.join(", ")
+                        }
+                    })
+                    .unwrap_or_else(|| "unknown".to_owned());
                 let blacklisted_dependencies = if resolution.blacklisted_dependencies.is_empty() {
                     "none".to_owned()
                 } else {
@@ -226,7 +242,7 @@ fn print_inventory(as_json: bool, include_hardware_ids: bool) -> Result<ExitCode
                 };
                 writeln!(
                     output,
-                    "candidate module {}: {state}{blacklist} [dependencies={dependencies}, blacklisted_dependencies={blacklisted_dependencies}]",
+                    "candidate module {}: {state}{blacklist} [loaded={loaded}, dependencies={dependencies}, loaded_dependencies={loaded_dependencies}, blacklisted_dependencies={blacklisted_dependencies}]",
                     resolution.module
                 )?;
             }
@@ -364,6 +380,16 @@ fn add_module_dependency_evidence(inventory: &mut zenit::Inventory) {
         match run_bounded_command(modprobe, &["--show-depends", &module], deadline) {
             Ok(output) if output.status.success() => {
                 if let Some(resolution) = parse_module_resolution(&module, &output.stdout) {
+                    let mut resolution = resolution;
+                    resolution.loaded = if resolution.built_in {
+                        Some(true)
+                    } else {
+                        module_load_state(Path::new("/sys/module"), &resolution.module)
+                    };
+                    resolution.loaded_dependencies = loaded_dependency_names(
+                        Path::new("/sys/module"),
+                        &resolution.dependencies,
+                    );
                     inventory.module_resolutions.push(resolution);
                 } else {
                     inventory.warnings.push(
@@ -378,6 +404,31 @@ fn add_module_dependency_evidence(inventory: &mut zenit::Inventory) {
             ),
         }
     }
+}
+
+fn module_load_state(module_root: &Path, module: &str) -> Option<bool> {
+    if !zenit::is_valid_module_name(module) || !module_root.is_dir() {
+        return None;
+    }
+    module_root
+        .join(normalize_module_name(module))
+        .try_exists()
+        .ok()
+}
+
+fn loaded_dependency_names(module_root: &Path, dependencies: &[String]) -> Option<Vec<String>> {
+    dependencies
+        .iter()
+        .map(|module| module_load_state(module_root, module))
+        .collect::<Option<Vec<_>>>()
+        .map(|states| {
+            dependencies
+                .iter()
+                .zip(states)
+                .filter(|(_, loaded)| *loaded)
+                .map(|(module, _)| module.clone())
+                .collect()
+        })
 }
 
 fn parse_module_resolution(
@@ -424,8 +475,10 @@ fn parse_module_resolution(
         available,
         built_in,
         blacklisted: false,
+        loaded: None,
         dependencies: dependencies.into_iter().collect(),
         blacklisted_dependencies: Vec::new(),
+        loaded_dependencies: None,
     })
 }
 
@@ -785,6 +838,12 @@ fn print_diagnostics(as_json: bool) -> Result<ExitCode, String> {
             .iter()
             .filter(|module| module.available)
             .count();
+        let loaded_modules = report
+            .inventory
+            .module_resolutions
+            .iter()
+            .filter(|module| module.loaded == Some(true))
+            .count();
         let unresolved = report
             .inventory
             .devices
@@ -824,6 +883,10 @@ fn print_diagnostics(as_json: bool) -> Result<ExitCode, String> {
                 output,
                 "candidate modules with local dependency resolution: {resolved_modules}/{}",
                 report.inventory.module_resolutions.len()
+            )?;
+            writeln!(
+                output,
+                "candidate modules already present in the kernel: {loaded_modules}"
             )?;
             writeln!(
                 output,
@@ -1561,6 +1624,37 @@ mod tests {
             .expect("parse built-in module output");
         assert!(builtin.available);
         assert!(builtin.built_in);
+    }
+
+    #[test]
+    fn checks_loaded_modules_without_accepting_unsafe_names() {
+        let root = std::env::temp_dir().join(format!(
+            "zenit-module-state-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock is after Unix epoch")
+                .as_nanos()
+        ));
+        let loaded = root.join("example_module");
+        std::fs::create_dir_all(&loaded).expect("create loaded module fixture");
+
+        assert_eq!(module_load_state(&root, "example-module"), Some(true));
+        assert_eq!(module_load_state(&root, "not_loaded"), Some(false));
+        assert_eq!(module_load_state(&root, "../unsafe"), None);
+        assert_eq!(
+            loaded_dependency_names(
+                &root,
+                &["example-module".to_owned(), "not_loaded".to_owned()]
+            ),
+            Some(vec!["example-module".to_owned()])
+        );
+        assert_eq!(
+            module_load_state(&root.join("missing-root"), "example-module"),
+            None
+        );
+
+        std::fs::remove_dir_all(root).expect("remove module state fixture");
     }
 
     #[test]
