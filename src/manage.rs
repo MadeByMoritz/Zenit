@@ -1,3 +1,4 @@
+mod review;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -152,6 +153,9 @@ fn package(module: &str) -> Option<&'static str> {
 }
 #[derive(Default, serde::Serialize)]
 struct Plan {
+    preview: review::Preview,
+    undo: review::Preview,
+    checks: Option<Vec<review::Check>>,
     drivers: BTreeSet<String>,
     load: BTreeSet<String>,
     ready: BTreeSet<String>,
@@ -391,6 +395,18 @@ fn save(map: &BTreeMap<String, String>) -> Result<()> {
         .and_then(|_| fs::rename(tmp, LAST))
         .map_err(|e| e.to_string())
 }
+fn valid_undo(last: &BTreeMap<String, String>) -> bool {
+    last.iter().all(|(name, v)| {
+        !name.is_empty()
+            && (graphics("i915").contains(&name.as_str())
+                || matches!(
+                    name.as_str(),
+                    "firmware-sof-signed" | "intel-microcode" | "amd64-microcode"
+                )
+                || RULES.iter().any(|r| r.1 == name))
+            && installed(name).as_ref() == Some(v)
+    })
+}
 fn update(action: &str) -> Result<()> {
     if output(cmd("/usr/bin/id").arg("-u"))?.trim() != "0" {
         return Err("administrator permission required".into());
@@ -425,70 +441,77 @@ fn update(action: &str) -> Result<()> {
             if last.is_empty() {
                 return Err("no installation to undo".into());
             }
-            for (name, v) in &last {
-                if !(graphics("i915").contains(&name.as_str())
-                    || matches!(
-                        name.as_str(),
-                        "firmware-sof-signed" | "intel-microcode" | "amd64-microcode"
-                    )
-                    || RULES.iter().any(|r| r.1 == name))
-                    || installed(name).as_ref() != Some(v)
-                {
-                    return Err("package changed since installation".into());
-                }
+            if !valid_undo(&last) {
+                return Err("package changed since installation".into());
+            }
+            let names = last.into_keys().collect();
+            if review::preview(&names, true).state != "ready" {
+                return Err("APT cannot safely remove these packages".into());
             }
             output(cmd("/usr/bin/systemctl").args(["disable", "--now", "zenit-auto.timer"]))?;
             marker(AUTO, false)?;
-            apt(&last.into_keys().collect(), true)?;
+            apt(&names, true)?;
             save(&BTreeMap::new())
         }
         "automatic" if !Path::new(AUTO).exists() => Ok(()),
         "automatic" | "apply" => {
-            let p = plan()?;
-            if p.install.iter().any(|name| installed(name).is_some()) {
-                return Err("package state changed; rescan".into());
+            let mut run = review::Run::default();
+            let result = apply(&mut run);
+            if action == "automatic" {
+                run.record(result)
+            } else {
+                result
             }
-            let result = apt(&p.install, false);
-            let added: BTreeMap<_, _> = p
-                .install
-                .iter()
-                .filter_map(|n| installed(n).map(|v| (n.clone(), v)))
-                .collect();
-            if !added.is_empty() {
-                save(&added)?;
-            }
-            result?;
-            if added.len() != p.install.len() {
-                return Err("installation incomplete".into());
-            }
-            let verify_modules = !p.load.is_empty();
-            for name in p.load {
-                output(cmd("/usr/sbin/modprobe").args([
-                    "--use-blacklist",
-                    "--ignore-install",
-                    &name,
-                ]))?;
-            }
-            if verify_modules {
-                let pending = discover(Path::new("/sys"))?.load;
-                if !pending.is_empty() {
-                    return Err(format!("still unbound after load: {pending:?}"));
-                }
-            }
-            if p.profile && p.sv9 {
-                super::touchpad::run(false, true)?;
-            }
-            if !p.unavailable.is_empty() {
-                return Err(format!("missing APT candidates: {:?}", p.unavailable));
-            }
-            Ok(())
         }
         _ => Err("unknown action".into()),
     }
 }
+fn apply(run: &mut review::Run) -> Result<()> {
+    let p = plan()?;
+    run.unavailable = p.unavailable.len();
+    if p.install.iter().any(|name| installed(name).is_some()) {
+        return Err("package state changed; rescan".into());
+    }
+    let result = apt(&p.install, false);
+    run.blocked = matches!(&result,Err(e) if e.starts_with("APT would"));
+    let added: BTreeMap<_, _> = p
+        .install
+        .iter()
+        .filter_map(|n| installed(n).map(|v| (n.clone(), v)))
+        .collect();
+    run.installed = added.len();
+    if !added.is_empty() {
+        save(&added)?;
+    }
+    result?;
+    if added.len() != p.install.len() {
+        return Err("installation incomplete".into());
+    }
+    let verify_modules = !p.load.is_empty();
+    let count = p.load.len();
+    for name in p.load {
+        output(cmd("/usr/sbin/modprobe").args(["--use-blacklist", "--ignore-install", &name]))?;
+    }
+    if verify_modules {
+        let pending = discover(Path::new("/sys"))?.load;
+        if !pending.is_empty() {
+            return Err(format!("still unbound after load: {pending:?}"));
+        }
+    }
+    run.modules = count;
+    if p.profile && p.sv9 {
+        super::touchpad::run(false, true)?;
+    }
+    if !p.unavailable.is_empty() {
+        run.missing = true;
+        return Err(format!("missing APT candidates: {:?}", p.unavailable));
+    }
+    Ok(())
+}
 pub fn run(action: &str) -> Result<()> {
     if action == "plan" {
-        let p = plan()?;
+        let mut p = plan()?;
+        review::attach(&mut p);
         super::write_stdout(|out| {
             writeln!(
                 out,
@@ -588,7 +611,15 @@ mod tests {
         assert_eq!(p.install, BTreeSet::from(["firmware-realtek".to_owned()]));
         let sim = output(&mut apt_command(&p.install, false, true)).unwrap();
         assert!(safe_changes(&sim, &p.install, false));
+        assert_eq!(review::preview(&p.install, false).state, "ready");
         assert!(installed("firmware-realtek").is_none());
+    }
+    #[test]
+    fn reject_unknown_undo() {
+        assert!(!valid_undo(&BTreeMap::from([(
+            "unrelated-package".into(),
+            "1".into()
+        )])));
     }
     #[test]
     fn platform_and_microcode() {

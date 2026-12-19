@@ -1,4 +1,4 @@
-# Zenit 1.2.0
+# Zenit 1.3.0
 
 Hardwarediagnose und Treiberverwaltung für Linux. Die CLI funktioniert ohne Orbit. Die [Produktspezifikation](docs/specification.md) beschreibt auch zukünftige Funktionen.
 
@@ -8,7 +8,7 @@ Lade das Paket und SHA256SUMS aus demselben Release herunter. Prüfe die Prüfsu
 
 ```sh
 sha256sum -c SHA256SUMS
-sudo apt install ./zenit_1.2.0_amd64.deb
+sudo apt install ./zenit_1.3.0_amd64.deb
 zenit touchpad --json
 zenit diagnose
 ```
@@ -65,3 +65,11 @@ Der Assistent setzt ein von fwupd als intern, unterstützt und aktualisierbar ge
 Vor dem Update Arbeit sichern, Wiederherstellungsschlüssel für verschlüsselte Laufwerke bereithalten und Netzteil anschließen. Zenit verlangt mindestens 50 Prozent Ladung bei jedem erkannten Systemakku. Bei mehreren möglichen Zielgeräten, geänderter Version, fehlender Stromversorgung oder fehlender Bestätigung wird kein Update gestartet. Den Vorgang nicht unterbrechen. Einen eventuell notwendigen Neustart selbst ausführen. Die Treiberautomatik und die Paketwiederherstellung betreffen ausschließlich Betriebssystempakete und Kernelmodule. Eine Rücknahme von BIOS-Updates ist darüber ausgeschlossen.
 
 Weitere Informationen in der [fwupdmgr-Dokumentation](https://manpages.debian.org/trixie/fwupd/fwupdmgr.1.en.html).
+
+## Prüfverlauf und Paketvorschau in 1.3
+
+Der automatische Dienst speichert die letzten 20 abgeschlossenen Prüfläufe unter `/var/lib/zenit/checks.json`. Jeder Eintrag enthält den Zeitpunkt, eine Ergebniskategorie und die Anzahl installierter Pakete, geladener Module und fehlender Paketquellen. Gerätekennungen, Paketnamen und Ausgaben von Unterprozessen werden dort nicht abgelegt. Manuelle Scans ändern den Verlauf nicht. Der Verlauf beginnt mit der ersten automatischen Prüfung nach dem Update. Beim vollständigen Entfernen mit purge wird er gelöscht.
+
+`zenit manage plan` liefert zusätzlich die Felder `checks`, `preview` und `undo`. Bei geplanten Änderungen führt Zenit eine APT-Simulation aus. Die Vorschau zeigt die Zielversionen und die Zahl zusätzlicher Paketänderungen. Eine zusätzliche Änderung oder ein Versionskonflikt blockiert die entsprechende Aktion. Vor der Rücknahme prüft Zenit den Plan bereits vor dem Abschalten des Timers. Die Simulation ist eine Momentaufnahme. Zenit prüft den Paketplan vor der Ausführung erneut.
+
+In Orbit öffnet `orbit-settings zenit.history` den Prüfverlauf. Die Schaltfläche „Diagnose kopieren“ kopiert ausschließlich Zähler und den Automatikstatus. Der vollständige CLI-Bericht enthält mehr Informationen und sollte vor der Weitergabe geprüft werden.

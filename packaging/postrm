@@ -5,6 +5,7 @@ if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
 fi
 if [ "$1" = purge ]; then
     rm -f /var/lib/zenit/automatic /var/lib/zenit/no-sv9 /var/lib/zenit/last.json /var/lib/zenit/last.json.tmp
+    rm -f /var/lib/zenit/checks.json /var/lib/zenit/checks.tmp
     rmdir /var/lib/zenit 2>/dev/null || true
 fi
 exit 0
