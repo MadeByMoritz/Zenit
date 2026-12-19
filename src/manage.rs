@@ -21,6 +21,79 @@ const LAST: &str = "/var/lib/zenit/last.json";
 const AUTO: &str = "/var/lib/zenit/automatic";
 pub const DISABLED: &str = "/var/lib/zenit/no-sv9";
 const RULES: &[(&str, &str)] = &[
+    ("rtw88_8821ce", "firmware-realtek"),
+    ("rtw88_8723de", "firmware-realtek"),
+    ("rtw88_8822be", "firmware-realtek"),
+    ("rtw89_8852ae", "firmware-realtek"),
+    ("rtw89_8852ce", "firmware-realtek"),
+    ("rtw89_8922ae", "firmware-realtek"),
+    ("rtl8192ce", "firmware-realtek"),
+    ("rtl8192cu", "firmware-realtek"),
+    ("rtl8723be", "firmware-realtek"),
+    ("rtl8821ae", "firmware-realtek"),
+    ("rtl8xxxu", "firmware-realtek"),
+    ("rtw88_8822bu", "firmware-realtek"),
+    ("rtw88_8821cu", "firmware-realtek"),
+    ("ath12k", "firmware-atheros"),
+    ("ath12k_pci", "firmware-atheros"),
+    ("ath10k_usb", "firmware-atheros"),
+    ("ath6kl_sdio", "firmware-atheros"),
+    ("ath9k_htc", "firmware-ath9k-htc"),
+    ("brcmsmac", "firmware-brcm80211"),
+    ("mt7925e", "firmware-mediatek"),
+    ("mt7925u", "firmware-mediatek"),
+    ("mt7663u", "firmware-mediatek"),
+    ("mt76x2u", "firmware-mediatek"),
+    ("mt76x0u", "firmware-mediatek"),
+    ("mt7615e", "firmware-mediatek"),
+    ("nouveau", "firmware-nvidia-graphics"),
+    ("snd_soc_skl", "firmware-intel-sound"),
+    ("wl18xx", "firmware-ti-connectivity"),
+    ("wl12xx", "firmware-ti-connectivity"),
+    ("mwifiex_pcie", "firmware-libertas"),
+    ("mwifiex_sdio", "firmware-libertas"),
+    ("libertas_sdio", "firmware-libertas"),
+    ("carl9170", "firmware-carl9170"),
+    ("zd1211rw", "firmware-zd1211"),
+    ("bnx2", "firmware-bnx2"),
+    ("bnx2x", "firmware-bnx2x"),
+    ("qla2xxx", "firmware-qlogic"),
+    ("thinkpad_acpi", ""),
+    ("ideapad_laptop", ""),
+    ("dell_laptop", ""),
+    ("dell_wmi", ""),
+    ("hp_wmi", ""),
+    ("asus_wmi", ""),
+    ("asus_nb_wmi", ""),
+    ("acer_wmi", ""),
+    ("msi_wmi", ""),
+    ("surface_aggregator", ""),
+    ("samsung_laptop", ""),
+    ("toshiba_acpi", ""),
+    ("panasonic_laptop", ""),
+    ("lg_laptop", ""),
+    ("huawei_wmi", ""),
+    ("gigabyte_wmi", ""),
+    ("fujitsu_laptop", ""),
+    ("sony_laptop", ""),
+    ("chromebook_laptop", ""),
+    ("i2c_hid_acpi", ""),
+    ("hid_elan", ""),
+    ("hid_alps", ""),
+    ("hid_lenovo", ""),
+    ("hid_logitech_hidpp", ""),
+    ("hid_apple", ""),
+    ("hid_sony", ""),
+    ("hid_microsoft", ""),
+    ("hid_asus", ""),
+    ("hid_wacom", ""),
+    ("wacom", ""),
+    ("ax88179_178a", ""),
+    ("cdc_ether", ""),
+    ("cdc_ncm", ""),
+    ("cdc_mbim", ""),
+    ("qmi_wwan", ""),
+    ("rndis_host", ""),
     ("iwlwifi", "firmware-iwlwifi"),
     ("i915", "firmware-intel-graphics"),
     ("xe", "firmware-intel-graphics"),
@@ -30,7 +103,6 @@ const RULES: &[(&str, &str)] = &[
     ("r8152", "firmware-realtek"),
     ("ath10k_pci", "firmware-atheros"),
     ("ath11k_pci", "firmware-atheros"),
-    ("ath9k_htc", "firmware-atheros"),
     ("brcmfmac", "firmware-brcm80211"),
     ("mt7921e", "firmware-mediatek"),
     ("mt7921u", "firmware-mediatek"),
@@ -89,6 +161,9 @@ struct Plan {
     automatic: bool,
     profile: bool,
     sv9: bool,
+    laptop: bool,
+    platform: BTreeSet<String>,
+    cpu: Option<&'static str>,
 }
 fn installed(name: &str) -> Option<String> {
     let s =
@@ -103,10 +178,47 @@ fn history() -> Result<BTreeMap<String, String>> {
         Err(e) => Err(e.to_string()),
     }
 }
+fn microcode(info: &str) -> Option<&'static str> {
+    if info
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .any(|(k, v)| k.trim() == "flags" && v.split_whitespace().any(|f| f == "hypervisor"))
+    {
+        return None;
+    }
+    match info
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim() == "vendor_id")?
+        .1
+        .trim()
+    {
+        "AuthenticAMD" => Some("amd64-microcode"),
+        "GenuineIntel" => Some("intel-microcode"),
+        _ => None,
+    }
+}
 fn discover(root: &Path) -> Result<Plan> {
     let mut p = Plan::default();
     let mut packages = BTreeSet::new();
-    for bus in ["pci", "usb", "hid"] {
+    let mut seen = BTreeSet::new();
+    let chassis = fs::read_to_string(root.join("class/dmi/id/chassis_type")).unwrap_or_default();
+    p.laptop = matches!(chassis.trim(), "8" | "9" | "10" | "14" | "30" | "31" | "32")
+        || root
+            .join("class/power_supply")
+            .read_dir()
+            .is_ok_and(|mut d| {
+                d.any(|e| e.is_ok_and(|v| v.file_name().to_string_lossy().starts_with("BAT")))
+            });
+    if root == Path::new("/sys") && p.laptop {
+        p.cpu = microcode(&fs::read_to_string("/proc/cpuinfo").unwrap_or_default());
+        if let Some(pkg) = p.cpu {
+            packages.insert(pkg);
+        }
+    }
+    for bus in [
+        "pci", "usb", "hid", "sdio", "platform", "acpi", "i2c", "wmi",
+    ] {
         let dir = root.join("bus").join(bus).join("devices");
         if !dir.is_dir() {
             continue;
@@ -120,11 +232,15 @@ fn discover(root: &Path) -> Result<Plan> {
                     .ok()
                     .and_then(|v| v.file_name().map(|n| n.to_string_lossy().replace('-', "_")))
             } else {
+                if bus == "acpi" && !p.laptop {
+                    continue;
+                }
                 let alias = fs::read_to_string(path.join("modalias")).unwrap_or_default();
                 let alias = alias.trim();
                 if !alias.starts_with(&format!("{bus}:"))
                     || !super::is_safe_modalias(alias)
                     || alias.len() > 512
+                    || !seen.insert(alias.to_owned())
                 {
                     continue;
                 }
@@ -137,6 +253,12 @@ fn discover(root: &Path) -> Result<Plan> {
                 }
             };
             if let Some(m) = module {
+                if matches!(bus, "acpi" | "platform" | "wmi") {
+                    if !RULES.iter().any(|r| r.0 == m) && package(&m).is_none() {
+                        continue;
+                    }
+                    p.platform.insert(m.clone());
+                }
                 packages.extend(graphics(&m).iter().copied());
                 if let Some(pkg) = package(&m) {
                     if !pkg.is_empty() {
@@ -151,6 +273,10 @@ fn discover(root: &Path) -> Result<Plan> {
             }
         }
     }
+    // A single physical device can be represented on both ACPI and I2C.
+    // Loading an already resident module cannot repair an unbound alias.
+    p.load
+        .retain(|name| !p.drivers.contains(name) && !root.join("module").join(name).exists());
     for pkg in packages {
         if installed(pkg).is_some() {
             p.ready.insert(pkg.into());
@@ -301,7 +427,10 @@ fn update(action: &str) -> Result<()> {
             }
             for (name, v) in &last {
                 if !(graphics("i915").contains(&name.as_str())
-                    || name == "firmware-sof-signed"
+                    || matches!(
+                        name.as_str(),
+                        "firmware-sof-signed" | "intel-microcode" | "amd64-microcode"
+                    )
                     || RULES.iter().any(|r| r.1 == name))
                     || installed(name).as_ref() != Some(v)
                 {
@@ -460,6 +589,26 @@ mod tests {
         let sim = output(&mut apt_command(&p.install, false, true)).unwrap();
         assert!(safe_changes(&sim, &p.install, false));
         assert!(installed("firmware-realtek").is_none());
+    }
+    #[test]
+    fn platform_and_microcode() {
+        assert_eq!(
+            microcode("vendor_id : GenuineIntel"),
+            Some("intel-microcode")
+        );
+        assert_eq!(
+            microcode("vendor_id : AuthenticAMD"),
+            Some("amd64-microcode")
+        );
+        assert_eq!(
+            microcode("vendor_id : GenuineIntel\nflags : hypervisor"),
+            None
+        );
+        assert_eq!(microcode("vendor_id : unknown"), None);
+        let unique: BTreeSet<_> = RULES.iter().map(|r| r.0).collect();
+        assert_eq!(unique.len(), RULES.len());
+        assert_eq!(package("thinkpad_acpi"), Some(""));
+        assert_eq!(package("rtw89_8852ae"), Some("firmware-realtek"));
     }
     #[test]
     fn profiles() {

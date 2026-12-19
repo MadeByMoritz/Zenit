@@ -23,7 +23,7 @@ Architecture: $arch
 Maintainer: MadeByMoritz <MadeByMoritz@users.noreply.github.com>
 Section: utils
 Priority: optional
-Depends: libc6 (>= 2.41), libgcc-s1, kmod, libinput10, apt, systemd, udev
+Depends: libc6 (>= 2.41), libgcc-s1, kmod, libinput10, apt, fwupd (>= 2.0), systemd, udev
 Suggests: orbit-touchpad, orbit-settings, pkexec
 Description: Linux driver and firmware package management with hardware diagnostics
 CONTROL

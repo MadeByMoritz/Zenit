@@ -1,4 +1,4 @@
-# Zenit 1.1.0
+# Zenit 1.2.0
 
 Hardwarediagnose und Treiberverwaltung für Linux. Die CLI funktioniert ohne Orbit. Die [Produktspezifikation](docs/specification.md) beschreibt auch zukünftige Funktionen.
 
@@ -8,7 +8,7 @@ Lade das Paket und SHA256SUMS aus demselben Release herunter. Prüfe die Prüfsu
 
 ```sh
 sha256sum -c SHA256SUMS
-sudo apt install ./zenit_1.1.0_amd64.deb
+sudo apt install ./zenit_1.2.0_amd64.deb
 zenit touchpad --json
 zenit diagnose
 ```
@@ -47,4 +47,21 @@ Die Automatik ist anfangs ausgeschaltet. Sie verwendet die bereits eingerichtete
 
 Die Zuordnung in [manage.rs](src/manage.rs) umfasst ausgewählte Intel-, AMD-, Realtek-, Broadcom-, Qualcomm- und MediaTek-Module, Intel-SOF und Mesa. Zenit identifiziert Geräte über gebundene Treiber oder eindeutige Modul-Aliasse. Andere Geräte können im Bericht erscheinen, ohne dass ein Paket empfohlen wird. Ein vorhandenes Paket garantiert keine funktionierende Hardware.
 
-Vor einer Paketänderung prüft Zenit eine APT-Simulation. Zusätzliche Paketänderungen einschließlich neuer Abhängigkeiten erfordern eine manuelle Prüfung. Zenit ersetzt keine geladenen Treiber und flasht kein BIOS oder Geräte-ROM. Firmwaredateien aus Paketen werden gegebenenfalls erst beim nächsten Start geladen. Vor der Rücknahme wichtige Daten sichern und den Zugang zu einem alternativen Netzwerk prüfen. Eine Rücknahme entfernt weder frühere Pakete noch laufende Module. Der letzte Installationssatz liegt in /var/lib/zenit/last.json.
+Vor einer Paketänderung prüft Zenit eine APT-Simulation. Zusätzliche Paketänderungen einschließlich neuer Abhängigkeiten erfordern eine manuelle Prüfung. Die Paketautomatik ersetzt keine geladenen Treiber und flasht kein BIOS oder Geräte-ROM. Firmwaredateien aus Paketen werden gegebenenfalls erst beim nächsten Start geladen. Vor der Rücknahme wichtige Daten sichern und den Zugang zu einem alternativen Netzwerk prüfen. Eine Rücknahme entfernt weder frühere Pakete noch laufende Module. Der letzte Installationssatz liegt in /var/lib/zenit/last.json.
+
+## Laptop-Profile und Systemfirmware in 1.2
+
+Die Erkennung nutzt PCI, USB, HID, ACPI, WMI, I²C, SDIO und Plattformgeräte. Modellübergreifende Regeln berücksichtigen unter anderem ThinkPad, IdeaPad, Dell, HP, ASUS, Acer, Panasonic und Surface. Die Marke allein löst keine Installation aus. Auf erkannten Laptops mit Intel- oder AMD-CPU prüft Zenit zusätzlich das Microcode-Paket. Bei erkennbaren virtuellen CPUs entfällt dieser Vorschlag. Die Paketzuordnung deckt nur unterstützte Komponenten ab.
+
+| Aufruf | Wirkung |
+|---|---|
+| `zenit bios status` | Lokaler JSON-Bericht mit Version, Angebotsstatus und Stromprüfung ohne Geräte-ID |
+| `zenit bios refresh` | Metadaten der in fwupd eingerichteten Quellen abrufen |
+| `zenit bios wizard` | Interaktiver Ablauf mit optionaler Aktualisierung der Metadaten |
+| `zenit bios update` | Interaktives Update eines eindeutig erkannten System-BIOS über fwupd |
+
+Der Assistent setzt ein von fwupd als intern, unterstützt und aktualisierbar gemeldetes Systemgerät mit bekanntem Namen und Plugin voraus. Er zeigt die vom lokalen Katalog angebotene Version. Bei fehlenden Angeboten sind die Firmwarequellen, der Stand der Metadaten und die Unterstützung durch den Hersteller zu prüfen. Zenit verwendet keine fremden BIOS-Dateien. Die Freigaben und Hinweise von fwupd bleiben aktiv.
+
+Vor dem Update Arbeit sichern, Wiederherstellungsschlüssel für verschlüsselte Laufwerke bereithalten und Netzteil anschließen. Zenit verlangt mindestens 50 Prozent Ladung bei jedem erkannten Systemakku. Bei mehreren möglichen Zielgeräten, geänderter Version, fehlender Stromversorgung oder fehlender Bestätigung wird kein Update gestartet. Den Vorgang nicht unterbrechen. Einen eventuell notwendigen Neustart selbst ausführen. Die Treiberautomatik und die Paketwiederherstellung betreffen ausschließlich Betriebssystempakete und Kernelmodule. Eine Rücknahme von BIOS-Updates ist darüber ausgeschlossen.
+
+Weitere Informationen in der [fwupdmgr-Dokumentation](https://manpages.debian.org/trixie/fwupd/fwupdmgr.1.en.html).
