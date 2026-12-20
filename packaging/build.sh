@@ -13,7 +13,7 @@ chmod 755 "$root"
 install -Dm755 "$bin" "$root/usr/bin/zenit"
 install -Dm644 packaging/zenit-touchpad.service "$root/usr/lib/systemd/system/zenit-touchpad.service"
 install -Dm644 packaging/80-zenit-touchpad.rules "$root/usr/lib/udev/rules.d/80-zenit-touchpad.rules"
-install -Dm644 README.MD "$root/usr/share/doc/zenit/README.md"
+install -Dm644 README.md "$root/usr/share/doc/zenit/README.md"
 install -Dm644 packaging/zenit-auto.service packaging/zenit-auto.timer -t "$root/usr/lib/systemd/system"
 install -Dm755 packaging/postinst packaging/prerm packaging/postrm -t "$root/DEBIAN"
 cat > "$root/DEBIAN/control" <<CONTROL

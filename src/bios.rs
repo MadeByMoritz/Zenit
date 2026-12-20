@@ -191,9 +191,11 @@ fn update() -> Result<()> {
             .unwrap_or_default()
             .escape_default()
     );
-    println!("Save work, keep power connected and have your disk recovery key ready. BIOS changes cannot be undone by Zenit.");
-    println!("Arbeit speichern, Netzteil angeschlossen lassen und Wiederherstellungsschlüssel bereithalten. Zenit kann BIOS-Änderungen nicht zurücknehmen.");
-    print!("Zum Fortfahren UPDATE eingeben / Type UPDATE to continue > ");
+    println!("{}",crate::text("Arbeit speichern, Netzteil angeschlossen lassen und Wiederherstellungsschlüssel bereithalten. Zenit kann BIOS-Änderungen nicht zurücknehmen.","Save work, keep power connected and have your disk recovery key ready. BIOS changes cannot be undone by Zenit."));
+    print!(
+        "{} > ",
+        crate::text("Zum Fortfahren UPDATE eingeben", "Type UPDATE to continue")
+    );
     io::stdout().flush().map_err(|e| e.to_string())?;
     let mut answer = String::new();
     io::stdin()
@@ -207,7 +209,13 @@ fn update() -> Result<()> {
         return Err("device, release or power state changed".into());
     }
     interactive(&["update", &now.id, "--no-reboot-check"])?;
-    println!("Hinweise von fwupd beachten. / Follow fwupd instructions for any required reboot.");
+    println!(
+        "{}",
+        crate::text(
+            "Hinweise von fwupd zum Neustart beachten.",
+            "Follow fwupd instructions for any required reboot."
+        )
+    );
     Ok(())
 }
 pub(super) fn run(action: &str) -> Result<()> {
@@ -226,7 +234,7 @@ fn wizard() -> Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err("interactive terminal required".into());
     }
-    let de = std::env::var("LANG").unwrap_or_default().starts_with("de");
+    let de = crate::locale::german();
     let t = |a: &'static str, b: &'static str| if de { a } else { b };
     println!(
         "{}",

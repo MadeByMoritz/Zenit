@@ -94,11 +94,19 @@ pub(super) fn run(json: bool, apply: bool) -> Result<(), String> {
                 out,
                 "SV9 touchpad — {}",
                 match state {
-                    State::Unsupported => "no matching system profile",
-                    State::Absent => "no matching HID device",
-                    State::Active => "hid-rmi active",
-                    State::OtherDriver => "another driver is bound, left unchanged",
-                    State::Unbound => "unbound, run zenit touchpad --apply as root",
+                    State::Unsupported =>
+                        crate::text("kein passendes Systemprofil", "no matching system profile"),
+                    State::Absent =>
+                        crate::text("kein passendes HID-Gerät", "no matching HID device"),
+                    State::Active => crate::text("hid-rmi aktiv", "hid-rmi active"),
+                    State::OtherDriver => crate::text(
+                        "anderer Treiber aktiv, unverändert",
+                        "another driver is bound, left unchanged"
+                    ),
+                    State::Unbound => crate::text(
+                        "nicht zugeordnet, zenit touchpad --apply als Root ausführen",
+                        "unbound, run zenit touchpad --apply as root"
+                    ),
                 }
             )
         }

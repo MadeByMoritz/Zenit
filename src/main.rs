@@ -1,4 +1,17 @@
+fn text(de: &'static str, en: &'static str) -> &'static str {
+    if locale::german() {
+        de
+    } else {
+        en
+    }
+}
+macro_rules! localized_line {
+ ($out:expr,$de:literal,$en:literal $(,$arg:expr)* $(,)?)=>{
+ if crate::locale::german(){writeln!($out,$de $(,$arg)*)}else{writeln!($out,$en $(,$arg)*)}
+ };
+}
 mod bios;
+mod locale;
 mod manage;
 mod touchpad;
 use serde::Serialize;
@@ -73,7 +86,10 @@ fn write_stdout(write_output: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> 
     match write_output(&mut output).and_then(|()| output.flush()) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        Err(error) => Err(format!("stdout write failed: {error}")),
+        Err(error) => Err(format!(
+            "{}: {error}",
+            text("Ausgabe fehlgeschlagen", "stdout write failed")
+        )),
     }
 }
 
@@ -184,77 +200,98 @@ fn parse_args(args: Vec<String>) -> Result<Command, String> {
 }
 
 fn usage() -> String {
-    "usage: zenit [--help|--version|bios [status|refresh|update|wizard]|manage ACTION|touchpad [--apply] [--json]|inventory [--json] [--include-hardware-ids]|firmware [--json]|diagnose [--json]|packages [--json]]"
-        .to_owned()
+    let usage="usage: zenit [--help|--version|bios [status|refresh|update|wizard]|manage ACTION|touchpad [--apply] [--json]|inventory [--json] [--include-hardware-ids]|firmware [--json]|diagnose [--json]|packages [--json]]"
+        .to_owned();
+    usage.replacen("usage:", text("Aufruf:", "usage:"), 1)
 }
 
 fn print_inventory(as_json: bool, include_hardware_ids: bool) -> Result<ExitCode, String> {
-    let inventory = collect_host_inventory(include_hardware_ids)
-        .map_err(|error| format!("hardware inventory failed: {error}"))?;
+    let inventory = collect_host_inventory(include_hardware_ids).map_err(|error| {
+        format!(
+            "{}: {error}",
+            text(
+                "Hardwareerkennung fehlgeschlagen",
+                "hardware inventory failed"
+            )
+        )
+    })?;
 
     if as_json {
-        let json = serde_json::to_vec_pretty(&inventory)
-            .map_err(|error| format!("could not serialize JSON output: {error}"))?;
+        let json = serde_json::to_vec_pretty(&inventory).map_err(|error| {
+            format!(
+                "{}: {error}",
+                text(
+                    "JSON-Ausgabe fehlgeschlagen",
+                    "could not serialize JSON output"
+                )
+            )
+        })?;
         write_stdout(|output| {
             output.write_all(&json)?;
             output.write_all(b"\n")
         })?;
     } else {
         write_stdout(|output| {
-            writeln!(
+            localized_line!(
                 output,
+                "Zenit-Hardwareübersicht ({})",
                 "Zenit hardware inventory ({})",
                 inventory.schema_version
             )?;
             for device in &inventory.devices {
-                let name = device.name.as_deref().unwrap_or("unknown device");
-                let driver = device.driver.as_deref().unwrap_or("no driver bound");
+                let name = device
+                    .name
+                    .as_deref()
+                    .unwrap_or(text("unbekanntes Gerät", "unknown device"));
+                let driver = device
+                    .driver
+                    .as_deref()
+                    .unwrap_or(text("kein Treiber zugeordnet", "no driver bound"));
                 let candidates = if device.candidate_drivers.is_empty() {
-                    "none".to_owned()
+                    text("keine", "none").to_owned()
                 } else {
                     device.candidate_drivers.join(", ")
                 };
                 let blacklisted = if device.blacklisted_candidates.is_empty() {
-                    "none".to_owned()
+                    text("keine", "none").to_owned()
                 } else {
                     device.blacklisted_candidates.join(", ")
                 };
-                writeln!(
-                    output,
-                    "{} {}: {name} [vendor={}, product={}, class={}, driver={driver}, candidates={candidates}, explicitly_blacklisted={blacklisted}]",
+                localized_line!(output,"{} {}: {name} [Hersteller={}, Produkt={}, Klasse={}, Treiber={driver}, Kandidaten={candidates}, ausdrücklich gesperrt={blacklisted}]","{} {}: {name} [vendor={}, product={}, class={}, driver={driver}, candidates={candidates}, explicitly_blacklisted={blacklisted}]",
                     device.source,
                     device.id,
-                    device.vendor_id.as_deref().unwrap_or("unknown"),
-                    device.product_id.as_deref().unwrap_or("unknown"),
-                    device.class.as_deref().unwrap_or("unknown"),
+                    device.vendor_id.as_deref().unwrap_or(text("unbekannt","unknown")),
+                    device.product_id.as_deref().unwrap_or(text("unbekannt","unknown")),
+                    device.class.as_deref().unwrap_or(text("unbekannt","unknown")),
                 )?;
             }
             if inventory.devices.is_empty() {
-                writeln!(
+                localized_line!(
                     output,
+                    "Keine Geräte in den geprüften sysfs-Bussen und Klassen gefunden.",
                     "No devices found in the sysfs buses and classes Zenit scans."
                 )?;
             }
             for resolution in &inventory.module_resolutions {
                 let state = if resolution.built_in {
-                    "built-in"
+                    text("integriert", "built-in")
                 } else if resolution.available {
-                    "module files available"
+                    text("Moduldateien verfügbar", "module files available")
                 } else {
-                    "not resolved"
+                    text("nicht aufgelöst", "not resolved")
                 };
                 let blacklist = if resolution.blacklisted {
-                    "; explicitly blacklisted"
+                    text("; ausdrücklich gesperrt", "; explicitly blacklisted")
                 } else {
                     ""
                 };
                 let loaded = match resolution.loaded {
-                    Some(true) => "yes",
-                    Some(false) => "no",
-                    None => "unknown",
+                    Some(true) => text("ja", "yes"),
+                    Some(false) => text("nein", "no"),
+                    None => text("unbekannt", "unknown"),
                 };
                 let dependencies = if resolution.dependencies.is_empty() {
-                    "none".to_owned()
+                    text("keine", "none").to_owned()
                 } else {
                     resolution.dependencies.join(", ")
                 };
@@ -263,36 +300,38 @@ fn print_inventory(as_json: bool, include_hardware_ids: bool) -> Result<ExitCode
                     .as_ref()
                     .map(|modules| {
                         if modules.is_empty() {
-                            "none".to_owned()
+                            text("keine", "none").to_owned()
                         } else {
                             modules.join(", ")
                         }
                     })
-                    .unwrap_or_else(|| "unknown".to_owned());
+                    .unwrap_or_else(|| text("unbekannt", "unknown").to_owned());
                 let blacklisted_dependencies = if resolution.blacklisted_dependencies.is_empty() {
-                    "none".to_owned()
+                    text("keine", "none").to_owned()
                 } else {
                     resolution.blacklisted_dependencies.join(", ")
                 };
-                writeln!(
-                    output,
-                    "candidate module {}: {state}{blacklist} [loaded={loaded}, dependencies={dependencies}, loaded_dependencies={loaded_dependencies}, blacklisted_dependencies={blacklisted_dependencies}]",
+                localized_line!(output,"Modulkandidat {}: {state}{blacklist} [geladen={loaded}, Abhängigkeiten={dependencies}, geladene Abhängigkeiten={loaded_dependencies}, gesperrte Abhängigkeiten={blacklisted_dependencies}]","candidate module {}: {state}{blacklist} [loaded={loaded}, dependencies={dependencies}, loaded_dependencies={loaded_dependencies}, blacklisted_dependencies={blacklisted_dependencies}]",
                     resolution.module
                 )?;
             }
             for sensor in &inventory.temperature_sensors {
-                writeln!(
+                localized_line!(
                     output,
+                    "Temperatursensor {} {}: {} Tausendstel Grad Celsius",
                     "temperature sensor {} {}: {} millidegrees_celsius",
                     sensor.source,
-                    sensor.name.as_deref().unwrap_or("unknown"),
+                    sensor
+                        .name
+                        .as_deref()
+                        .unwrap_or(text("unbekannt", "unknown")),
                     sensor.temperature_millicelsius
                 )?;
             }
             Ok(())
         })?;
         for warning in &inventory.warnings {
-            eprintln!("warning: {warning}");
+            eprintln!("{}: {warning}", text("Warnung", "Warning"));
         }
     }
 
@@ -530,25 +569,34 @@ fn module_name_from_path(path: &str) -> Option<String> {
 fn print_firmware(as_json: bool) -> Result<ExitCode, String> {
     let report = collect_firmware_report();
     if as_json {
-        let json = serde_json::to_vec_pretty(&report)
-            .map_err(|error| format!("could not serialize JSON output: {error}"))?;
+        let json = serde_json::to_vec_pretty(&report).map_err(|error| {
+            format!(
+                "{}: {error}",
+                text(
+                    "JSON-Ausgabe fehlgeschlagen",
+                    "could not serialize JSON output"
+                )
+            )
+        })?;
         write_stdout(|output| {
             output.write_all(&json)?;
             output.write_all(b"\n")
         })?;
     } else {
         write_stdout(|output| {
-            writeln!(
+            localized_line!(
                 output,
+                "Zenit-Firmwareübersicht ({})",
                 "Zenit firmware inventory ({})",
                 report.schema_version
             )?;
-            writeln!(
+            localized_line!(
                 output,
+                "CPU-Mikrocode: {} Prozessoren, Revisionen {}",
                 "CPU microcode: {} processors, revisions {}",
                 report.cpu_microcode.processor_count,
                 if report.cpu_microcode.revisions.is_empty() {
-                    "not exposed".to_owned()
+                    text("nicht gemeldet", "not exposed").to_owned()
                 } else {
                     report.cpu_microcode.revisions.join(", ")
                 }
@@ -558,21 +606,32 @@ fn print_firmware(as_json: bool) -> Result<ExitCode, String> {
                 "UEFI Secure Boot: {}",
                 secure_boot_label(report.secure_boot_enabled)
             )?;
-            writeln!(
+            localized_line!(
                 output,
+                "Kernel-Sperrmodus: {}",
                 "Kernel lockdown: {}",
                 report
                     .kernel_lockdown_mode
                     .as_deref()
-                    .unwrap_or("not exposed")
+                    .unwrap_or(text("nicht gemeldet", "not exposed"))
             )?;
             for module in &report.modules {
                 if !module.metadata_available {
-                    writeln!(output, "{}: module metadata unavailable", module.module)?;
+                    localized_line!(
+                        output,
+                        "{}: Modulmetadaten nicht verfügbar",
+                        "{}: module metadata unavailable",
+                        module.module
+                    )?;
                     continue;
                 }
                 if module.files.is_empty() {
-                    writeln!(output, "{}: no firmware declarations", module.module)?;
+                    localized_line!(
+                        output,
+                        "{}: keine Firmwareangaben",
+                        "{}: no firmware declarations",
+                        module.module
+                    )?;
                     continue;
                 }
                 for firmware in &module.files {
@@ -582,9 +641,9 @@ fn print_firmware(as_json: bool) -> Result<ExitCode, String> {
                         module.module,
                         firmware.name,
                         if firmware.present {
-                            "present"
+                            text("vorhanden", "present")
                         } else {
-                            "not found"
+                            text("nicht gefunden", "not found")
                         }
                     )?;
                 }
@@ -592,7 +651,7 @@ fn print_firmware(as_json: bool) -> Result<ExitCode, String> {
             Ok(())
         })?;
         for warning in &report.warnings {
-            eprintln!("warning: {warning}");
+            eprintln!("{}: {warning}", text("Warnung", "Warning"));
         }
     }
 
@@ -667,9 +726,9 @@ fn collect_firmware_platform_evidence() -> FirmwarePlatformEvidence {
 
 fn secure_boot_label(enabled: Option<bool>) -> &'static str {
     match enabled {
-        Some(true) => "enabled",
-        Some(false) => "disabled",
-        None => "not exposed",
+        Some(true) => text("aktiviert", "enabled"),
+        Some(false) => text("deaktiviert", "disabled"),
+        None => text("nicht gemeldet", "not exposed"),
     }
 }
 
@@ -821,8 +880,15 @@ struct DiagnosticsReport {
 }
 
 fn print_diagnostics(as_json: bool) -> Result<ExitCode, String> {
-    let inventory = collect_host_inventory(false)
-        .map_err(|error| format!("hardware diagnostics failed: {error}"))?;
+    let inventory = collect_host_inventory(false).map_err(|error| {
+        format!(
+            "{}: {error}",
+            text(
+                "Hardwarediagnose fehlgeschlagen",
+                "hardware diagnostics failed"
+            )
+        )
+    })?;
     let firmware = firmware_report_for_inventory(&inventory, collect_firmware_platform_evidence());
     let packages = collect_package_report(&inventory);
     let report = DiagnosticsReport {
@@ -833,8 +899,15 @@ fn print_diagnostics(as_json: bool) -> Result<ExitCode, String> {
     };
 
     if as_json {
-        let json = serde_json::to_vec_pretty(&report)
-            .map_err(|error| format!("could not serialize JSON diagnostics: {error}"))?;
+        let json = serde_json::to_vec_pretty(&report).map_err(|error| {
+            format!(
+                "{}: {error}",
+                text(
+                    "JSON-Diagnose fehlgeschlagen",
+                    "could not serialize JSON diagnostics"
+                )
+            )
+        })?;
         write_stdout(|output| {
             output.write_all(&json)?;
             output.write_all(b"\n")
@@ -897,50 +970,72 @@ fn print_diagnostics(as_json: bool) -> Result<ExitCode, String> {
             .filter(|module| module.source == "dpkg-owned")
             .count();
         write_stdout(|output| {
-            writeln!(output, "Zenit diagnostics ({})", report.schema_version)?;
-            writeln!(output, "sysfs entries: {total}")?;
-            writeln!(output, "temperature sensor readings: {temperature_sensors}")?;
-            writeln!(output, "bound driver entries: {bound}")?;
-            writeln!(
+            localized_line!(
                 output,
+                "Zenit-Diagnose ({})",
+                "Zenit diagnostics ({})",
+                report.schema_version
+            )?;
+            localized_line!(output, "sysfs-Einträge: {total}", "sysfs entries: {total}")?;
+            localized_line!(
+                output,
+                "Temperaturmesswerte: {temperature_sensors}",
+                "temperature sensor readings: {temperature_sensors}"
+            )?;
+            localized_line!(
+                output,
+                "Einträge mit zugeordnetem Treiber: {bound}",
+                "bound driver entries: {bound}"
+            )?;
+            localized_line!(
+                output,
+                "Einträge mit lokalen Treiberkandidaten: {candidate_devices}",
                 "entries with local driver candidates: {candidate_devices}"
             )?;
-            writeln!(
+            localized_line!(
                 output,
+                "Ausdrücklich gesperrte Modulkandidaten: {blacklisted_modules}",
                 "candidate modules with explicit blacklist directives: {blacklisted_modules}"
             )?;
-            writeln!(
+            localized_line!(
                 output,
+                "Ausdrücklich gesperrte Abhängigkeiten: {blacklisted_dependencies}",
                 "dependencies with explicit blacklist directives: {blacklisted_dependencies}"
             )?;
-            writeln!(
+            localized_line!(
                 output,
+                "Modulkandidaten mit lokal aufgelösten Abhängigkeiten: {resolved_modules}/{}",
                 "candidate modules with local dependency resolution: {resolved_modules}/{}",
                 report.inventory.module_resolutions.len()
             )?;
-            writeln!(
+            localized_line!(
                 output,
+                "Bereits im Kernel vorhandene Module: {loaded_modules}",
                 "candidate modules already present in the kernel: {loaded_modules}"
             )?;
-            writeln!(
+            localized_line!(
                 output,
+                "Einträge ohne Treiberkandidaten: {unresolved} (Unterstützung unbekannt)",
                 "entries without a driver candidate: {unresolved} (not classified as unsupported)"
             )?;
-            writeln!(
+            localized_line!(
                 output,
+                "Angegebene Firmwaredateien: {} vorhanden, {} nicht gefunden",
                 "declared firmware files: {} present, {} not found",
                 firmware_files.iter().filter(|file| file.present).count(),
                 firmware_files.iter().filter(|file| !file.present).count()
             )?;
-            writeln!(
+            localized_line!(
                 output,
+                "Kernelmodule mit dpkg-Paketzuordnung: {package_owned_modules}",
                 "kernel modules with dpkg package provenance: {package_owned_modules}"
             )?;
-            writeln!(
+            localized_line!(
                 output,
+                "CPU-Mikrocode-Revisionen: {}",
                 "CPU microcode revisions: {}",
                 if report.firmware.cpu_microcode.revisions.is_empty() {
-                    "not exposed".to_owned()
+                    text("nicht gemeldet", "not exposed").to_owned()
                 } else {
                     report.firmware.cpu_microcode.revisions.join(", ")
                 }
@@ -950,14 +1045,15 @@ fn print_diagnostics(as_json: bool) -> Result<ExitCode, String> {
                 "UEFI Secure Boot: {}",
                 secure_boot_label(report.firmware.secure_boot_enabled)
             )?;
-            writeln!(
+            localized_line!(
                 output,
+                "Kernel-Sperrmodus: {}",
                 "Kernel lockdown: {}",
                 report
                     .firmware
                     .kernel_lockdown_mode
                     .as_deref()
-                    .unwrap_or("not exposed")
+                    .unwrap_or(text("nicht gemeldet", "not exposed"))
             )
         })?;
         for warning in report
@@ -967,7 +1063,7 @@ fn print_diagnostics(as_json: bool) -> Result<ExitCode, String> {
             .chain(report.firmware.warnings.iter())
             .chain(report.packages.warnings.iter())
         {
-            eprintln!("warning: {warning}");
+            eprintln!("{}: {warning}", text("Warnung", "Warning"));
         }
     }
 
@@ -1002,14 +1098,15 @@ fn print_packages(as_json: bool) -> Result<ExitCode, String> {
         })?;
     } else {
         write_stdout(|output| {
-            writeln!(
+            localized_line!(
                 output,
+                "Zenit-Paketzuordnung der Kernelmodule ({})",
                 "Zenit kernel module package evidence ({})",
                 report.schema_version
             )?;
             for module in &report.modules {
                 let packages = if module.packages.is_empty() {
-                    "no dpkg owner".to_owned()
+                    text("keine dpkg-Zuordnung", "no dpkg owner").to_owned()
                 } else {
                     module.packages.join(", ")
                 };
@@ -1018,7 +1115,7 @@ fn print_packages(as_json: bool) -> Result<ExitCode, String> {
             Ok(())
         })?;
         for warning in &report.warnings {
-            eprintln!("warning: {warning}");
+            eprintln!("{}: {warning}", text("Warnung", "Warning"));
         }
     }
 
@@ -1551,22 +1648,22 @@ fn run_bounded_command_with_limit(
 }
 
 fn print_help() -> Result<(), String> {
-    let help = "Zenit - Linux hardware inventory\n\n\
-         Usage:\n  \
+    let help = format!("{}\n\n{}\n  \
          zenit inventory [--json] [--include-hardware-ids]\n  \
          zenit firmware [--json]\n  \
          zenit diagnose [--json]\n  \
          zenit packages [--json]\n  \
          zenit bios [status|refresh|update|wizard]\n  \
          zenit manage plan|apply|enable|disable|rollback|profile-on|profile-off|automatic\n  \
-         zenit touchpad [--json] [--apply] (load hid_rmi for an unbound SV9 pad)\n  \
+         zenit touchpad [--json] [--apply] ({})\n  \
          zenit --help\n  \
          zenit --version\n\n\
-         Inventory and manage plan are read-only. Only management changes\n\
-         and touchpad --apply need administrator access. Inventory lists local\n\
-         kernel-module candidates when available. Hardware IDs are redacted\n\
-         unless explicitly requested. The firmware command checks module\n\
-         declarations against files installed locally; it does not install firmware.";
+         {}",
+ text("Zenit – Linux-Hardwareübersicht","Zenit – Linux hardware inventory"),
+ text("Aufruf:", "Usage:"),
+ text("hid_rmi für ein ungebundenes SV9-Touchpad laden","load hid_rmi for an unbound SV9 pad"),
+ text("inventory und manage plan ändern nichts. Systemänderungen erfordern Administratorrechte. inventory zeigt lokale Kernelmodule an und verbirgt Hardware-IDs, sofern sie nicht ausdrücklich angefordert wurden. firmware prüft lokale Dateien und installiert nichts.",
+ "inventory and manage plan are read-only. System changes require administrator privileges. inventory lists local kernel module candidates and redacts hardware IDs unless explicitly requested. firmware checks local files and does not install firmware."));
     write_stdout(|output| writeln!(output, "{help}"))
 }
 
