@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MOL-1.0
 fn text(de: &'static str, en: &'static str) -> &'static str {
     if locale::german() {
         de

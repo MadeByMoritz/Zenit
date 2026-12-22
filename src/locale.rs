@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MOL-1.0
 // Standalone tools must also work outside an Orbit session.
 use std::{env, path::PathBuf, sync::OnceLock};
 

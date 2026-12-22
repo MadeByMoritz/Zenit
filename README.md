@@ -45,3 +45,7 @@ sh packaging/build.sh
 ```
 
 [Hardwarezuordnung](src/manage.rs) · [BIOS-Assistent](src/bios.rs) · [Prüfverlauf](src/manage/review.rs)
+
+## Lizenz
+
+[Moritz Open License 1.0](LICENSE)

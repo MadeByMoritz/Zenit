@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MOL-1.0
 use super::{apt_command, output, safe_changes, Plan, Result, DIR};
 use serde::{Deserialize, Serialize};
 use std::{

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MOL-1.0
 //! Interactive, narrowly targeted fwupd updates. Never called by the APT timer.
 use serde_json::Value;
 use std::{

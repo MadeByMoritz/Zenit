@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MOL-1.0
 use std::{fs, io, path::Path, process::Command};
 
 #[derive(Debug, PartialEq, serde::Serialize)]
