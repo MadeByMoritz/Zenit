@@ -16,6 +16,8 @@ install -Dm644 packaging/zenit-touchpad.service "$root/usr/lib/systemd/system/ze
 install -Dm644 packaging/80-zenit-touchpad.rules "$root/usr/lib/udev/rules.d/80-zenit-touchpad.rules"
 install -Dm644 README.md "$root/usr/share/doc/zenit/README.md"
 install -Dm644 LICENSE "$root/usr/share/doc/zenit/copyright"
+install -Dm644 THIRD-PARTY-LICENSES "$root/usr/share/doc/zenit/THIRD-PARTY-LICENSES"
+gzip -9n "$root/usr/share/doc/zenit/THIRD-PARTY-LICENSES"
 mkdir -p "$root/usr/share/doc/zenit"
 printf 'zenit (%s) stable; urgency=medium\n\n  * Release %s, see https://github.com/MadeByMoritz/Zenit/releases\n\n -- MadeByMoritz <MadeByMoritz@users.noreply.github.com>  %s\n' \
     "$version" "$version" "$(date -R -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}")" |

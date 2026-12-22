@@ -9,14 +9,14 @@
 
 Zenit erkennt Hardware unter Linux und zeigt, welche Treiber und Firmwarepakete für das Gerät infrage kommen. Unter PinkStarOS findest du Zenit in **Orbit → Einstellungen → Treiber und Firmware**. Die Kommandozeile funktioniert auch ohne Orbit.
 
-[Version 1.3.2 herunterladen](https://github.com/MadeByMoritz/Zenit/releases/tag/v1.3.2) · [PinkStarOS](https://github.com/MadeByMoritz/PinkStarOS) · [Orbit](https://github.com/MadeByMoritz/orbit)
+[Version 1.3.3 herunterladen](https://github.com/MadeByMoritz/Zenit/releases/tag/v1.3.3) · [PinkStarOS](https://github.com/MadeByMoritz/PinkStarOS) · [Orbit](https://github.com/MadeByMoritz/orbit)
 
 ## Installation auf Debian 13 für amd64
 
 Lade das Debian-Paket und `SHA256SUMS` aus demselben Release in einen eigenen Ordner. Öffne dort ein Terminal und prüfe vor der Installation die Prüfsumme.
 
 ```sh
-sha256sum -c SHA256SUMS && sudo apt install "$PWD/zenit_1.3.2_amd64.deb"
+sha256sum -c SHA256SUMS && sudo apt install "$PWD/zenit_1.3.3_amd64.deb"
 ```
 
 ## Das eigene Gerät prüfen
@@ -48,4 +48,4 @@ sh packaging/build.sh
 
 ## Lizenz
 
-[Moritz Open License 1.0](LICENSE)
+[Moritz Open License 1.0](LICENSE). Die Lizenzen der eingebundenen Bibliotheken stehen in [THIRD-PARTY-LICENSES](THIRD-PARTY-LICENSES) und im Paket unter `/usr/share/doc/zenit/`.
