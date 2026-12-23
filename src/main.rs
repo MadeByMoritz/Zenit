@@ -1267,14 +1267,19 @@ fn collect_package_report(inventory: &zenit::Inventory) -> PackageInventory {
             });
             continue;
         }
-        let packages = match run_bounded_command(dpkg_query, &["-S", &module_path], deadline) {
-            Ok(output) if output.status.success() => parse_package_owners(&output.stdout),
-            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-                timed_out = true;
-                Vec::new()
+        let mut packages = Vec::new();
+        for spelling in owner_lookup_paths(path) {
+            if !packages.is_empty() || Instant::now() >= deadline {
+                break;
             }
-            _ => Vec::new(),
-        };
+            match run_bounded_command(dpkg_query, &["-S", &spelling], deadline) {
+                Ok(output) if output.status.success() => {
+                    packages = parse_package_owners(&output.stdout);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => timed_out = true,
+                _ => {}
+            }
+        }
         records.push(ModulePackage {
             module,
             source: if packages.is_empty() {
@@ -1298,6 +1303,23 @@ fn collect_package_report(inventory: &zenit::Inventory) -> PackageInventory {
         modules: records,
         warnings,
     }
+}
+
+/// The spellings of a module file that dpkg may know it by, the real one
+/// first. With a merged /usr `modinfo` names `/lib/modules/…`, while the
+/// kernel package lists the same file as `/usr/lib/modules/…`; asking dpkg
+/// only for the first found no owner for any module.
+fn owner_lookup_paths(path: &Path) -> Vec<String> {
+    let mut spellings = Vec::new();
+    for candidate in [std::fs::canonicalize(path).ok(), Some(path.to_owned())] {
+        let Some(text) = candidate.as_deref().and_then(Path::to_str) else {
+            continue;
+        };
+        if !spellings.iter().any(|known| known == text) {
+            spellings.push(text.to_owned());
+        }
+    }
+    spellings
 }
 
 fn parse_package_owners(output: &[u8]) -> Vec<String> {
@@ -1687,6 +1709,36 @@ mod tests {
         let arguments = arguments([odd].into_iter());
         assert_eq!(arguments.len(), 1);
         assert!(parse_args(arguments).is_err());
+    }
+
+    #[test]
+    fn module_owners_are_looked_up_under_the_real_path_first() {
+        let root = std::env::temp_dir().join(format!("zenit-owner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let modules = root.join("usr/lib/modules/6.12");
+        std::fs::create_dir_all(&modules).unwrap();
+        std::fs::write(modules.join("ahci.ko.xz"), b"").unwrap();
+        // Merged /usr: /lib is a link to usr/lib.
+        std::os::unix::fs::symlink("usr/lib", root.join("lib")).unwrap();
+        let real = std::fs::canonicalize(&root).unwrap();
+
+        let named_by_modinfo = real.join("lib/modules/6.12/ahci.ko.xz");
+        assert_eq!(
+            owner_lookup_paths(&named_by_modinfo),
+            [
+                real.join("usr/lib/modules/6.12/ahci.ko.xz")
+                    .to_str()
+                    .unwrap()
+                    .to_owned(),
+                named_by_modinfo.to_str().unwrap().to_owned(),
+            ]
+        );
+        // Without a link there is one spelling, and a missing file keeps its name.
+        let direct = real.join("usr/lib/modules/6.12/ahci.ko.xz");
+        assert_eq!(owner_lookup_paths(&direct), [direct.to_str().unwrap()]);
+        let missing = real.join("lib/modules/6.12/gone.ko");
+        assert_eq!(owner_lookup_paths(&missing), [missing.to_str().unwrap()]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
