@@ -25,7 +25,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 fn main() -> ExitCode {
-    match parse_args(std::env::args().skip(1).collect()) {
+    match parse_args(arguments(std::env::args_os().skip(1))) {
         Ok(Command::Touchpad { json, apply }) => exit_after_output(touchpad::run(json, apply)),
         Ok(Command::Bios(action)) => exit_after_output(bios::run(&action)),
         Ok(Command::Manage(action)) => exit_after_output(manage::run(&action)),
@@ -69,6 +69,14 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The command line as text. An argument that is not UTF-8 is no command
+/// of Zenit; it is kept in a readable form so that the usual message about
+/// the call follows, where `std::env::args` would end the program abruptly.
+fn arguments(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<String> {
+    args.map(|argument| argument.to_string_lossy().into_owned())
+        .collect()
 }
 
 fn exit_after_output(result: Result<(), String>) -> ExitCode {
@@ -1671,6 +1679,15 @@ fn print_help() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_argument_that_is_not_utf8_is_an_unknown_command() {
+        use std::os::unix::ffi::OsStringExt;
+        let odd = std::ffi::OsString::from_vec(vec![0xff, 0xfe]);
+        let arguments = arguments([odd].into_iter());
+        assert_eq!(arguments.len(), 1);
+        assert!(parse_args(arguments).is_err());
+    }
 
     #[test]
     fn rejects_unknown_commands() {
