@@ -1,4 +1,23 @@
 // SPDX-License-Identifier: LicenseRef-MOL-1.0
+pub mod locale;
+
+fn text(de: &'static str, en: &'static str) -> &'static str {
+    if locale::german() {
+        de
+    } else {
+        en
+    }
+}
+/// `format!` with the German or the English wording.
+macro_rules! localized {
+    ($de:literal, $en:literal) => {
+        if crate::locale::german() {
+            format!($de)
+        } else {
+            format!($en)
+        }
+    };
+}
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -495,7 +514,13 @@ fn collect_bus_devices(
         let bus = match bus {
             Ok(entry) => entry,
             Err(_) => {
-                warnings.push("A sysfs bus entry could not be read.".to_owned());
+                warnings.push(
+                    text(
+                        "Ein Eintrag der Busse in sysfs ließ sich nicht lesen.",
+                        "A sysfs bus entry could not be read.",
+                    )
+                    .to_owned(),
+                );
                 continue;
             }
         };
@@ -504,7 +529,10 @@ fn collect_bus_devices(
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(_) => {
-                warnings.push(format!("Devices on the {bus_name} bus could not be read."));
+                warnings.push(localized!(
+                    "Die Geräte am Bus {bus_name} ließen sich nicht lesen.",
+                    "Devices on the {bus_name} bus could not be read."
+                ));
                 continue;
             }
         };
@@ -517,7 +545,8 @@ fn collect_bus_devices(
                     entry.path(),
                     include_hardware_ids,
                 )),
-                Err(_) => warnings.push(format!(
+                Err(_) => warnings.push(localized!(
+                    "Ein Gerät am Bus {bus_name} ließ sich nicht lesen.",
                     "A device entry on the {bus_name} bus could not be read."
                 )),
             }
@@ -537,7 +566,13 @@ fn collect_class_devices(
         Ok(classes) => classes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return,
         Err(_) => {
-            warnings.push("The sysfs device classes could not be read.".to_owned());
+            warnings.push(
+                text(
+                    "Die Geräteklassen in sysfs ließen sich nicht lesen.",
+                    "The sysfs device classes could not be read.",
+                )
+                .to_owned(),
+            );
             return;
         }
     };
@@ -546,7 +581,13 @@ fn collect_class_devices(
         let class = match class {
             Ok(class) => class,
             Err(_) => {
-                warnings.push("A sysfs device class entry could not be read.".to_owned());
+                warnings.push(
+                    text(
+                        "Ein Eintrag der Geräteklassen in sysfs ließ sich nicht lesen.",
+                        "A sysfs device class entry could not be read.",
+                    )
+                    .to_owned(),
+                );
                 continue;
             }
         };
@@ -555,7 +596,8 @@ fn collect_class_devices(
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(_) => {
-                warnings.push(format!(
+                warnings.push(localized!(
+                    "Die Geräteklasse {class_name} in sysfs ließ sich nicht lesen.",
                     "The sysfs {class_name} device class could not be read."
                 ));
                 continue;
@@ -573,7 +615,8 @@ fn collect_class_devices(
                     ));
                 }
                 Ok(_) => {}
-                Err(_) => warnings.push(format!(
+                Err(_) => warnings.push(localized!(
+                    "Ein Eintrag der Geräteklasse {class_name} in sysfs ließ sich nicht lesen.",
                     "An entry in the sysfs {class_name} device class could not be read."
                 )),
             }
@@ -593,7 +636,7 @@ fn collect_temperature_sensors(
             continue;
         };
         if sensors.len() >= MAX_SENSORS {
-            warnings.push("Temperature sensor inventory reached its entry limit.".to_owned());
+            warnings.push(text("Es gibt mehr Temperatursensoren, als Zenit aufnimmt; die Liste ist unvollständig.", "Temperature sensor inventory reached its entry limit.").to_owned());
             return sensors;
         }
         sensors.push(TemperatureSensor {
@@ -609,7 +652,13 @@ fn collect_temperature_sensors(
         let entries = match fs::read_dir(&path) {
             Ok(entries) => entries,
             Err(_) => {
-                warnings.push("A hardware-monitor sensor directory could not be read.".to_owned());
+                warnings.push(
+                    text(
+                        "Das Verzeichnis eines Sensors (hwmon) ließ sich nicht lesen.",
+                        "A hardware-monitor sensor directory could not be read.",
+                    )
+                    .to_owned(),
+                );
                 continue;
             }
         };
@@ -617,7 +666,13 @@ fn collect_temperature_sensors(
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(_) => {
-                    warnings.push("A hardware-monitor sensor entry could not be read.".to_owned());
+                    warnings.push(
+                        text(
+                            "Der Eintrag eines Sensors (hwmon) ließ sich nicht lesen.",
+                            "A hardware-monitor sensor entry could not be read.",
+                        )
+                        .to_owned(),
+                    );
                     continue;
                 }
             };
@@ -639,7 +694,7 @@ fn collect_temperature_sensors(
                 continue;
             };
             if sensors.len() >= MAX_SENSORS {
-                warnings.push("Temperature sensor inventory reached its entry limit.".to_owned());
+                warnings.push(text("Es gibt mehr Temperatursensoren, als Zenit aufnimmt; die Liste ist unvollständig.", "Temperature sensor inventory reached its entry limit.").to_owned());
                 return sensors;
             }
             sensors.push(TemperatureSensor {
@@ -662,7 +717,10 @@ fn class_entry_paths(sysfs_root: &Path, class: &str, warnings: &mut Vec<String>)
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
         Err(_) => {
-            warnings.push(format!("The sysfs {class} class could not be read."));
+            warnings.push(localized!(
+                "Die Klasse {class} in sysfs ließ sich nicht lesen.",
+                "The sysfs {class} class could not be read."
+            ));
             return Vec::new();
         }
     };
@@ -672,14 +730,15 @@ fn class_entry_paths(sysfs_root: &Path, class: &str, warnings: &mut Vec<String>)
         match entry {
             Ok(entry) if entry.path().is_dir() => {
                 if paths.len() >= MAX_CLASS_ENTRIES {
-                    warnings.push(format!("The sysfs {class} class reached its entry limit."));
+                    warnings.push(localized!("Die Klasse {class} in sysfs hat mehr Einträge, als Zenit aufnimmt; die Liste ist unvollständig.", "The sysfs {class} class reached its entry limit."));
                     break;
                 }
                 paths.push(entry.path());
             }
             Ok(_) => {}
             Err(_) => {
-                warnings.push(format!(
+                warnings.push(localized!(
+                    "Ein Eintrag der Klasse {class} in sysfs ließ sich nicht lesen.",
                     "An entry in the sysfs {class} class could not be read."
                 ));
             }

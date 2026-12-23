@@ -58,12 +58,15 @@ fn devices(verb: &str) -> Result<Vec<Value>> {
         .output()
         .map_err(|e| e.to_string())?;
     if !result.status.success() {
-        return Err(format!("fwupd failed to run {verb}"));
+        return Err(localized!(
+            "fwupd konnte {verb} nicht ausführen",
+            "fwupd failed to run {verb}"
+        ));
     }
     let mut v: Value = serde_json::from_slice(&result.stdout).map_err(|e| e.to_string())?;
     match v["Devices"].take() {
         Value::Array(devices) => Ok(devices),
-        _ => Err("invalid fwupd response".into()),
+        _ => Err(crate::text("ungültige Antwort von fwupd", "invalid fwupd response").into()),
     }
 }
 fn has(d: &Value, flag: &str) -> bool {
@@ -156,7 +159,10 @@ fn interactive(args: &[&str]) -> Result<()> {
     if result.success() {
         Ok(())
     } else {
-        Err(format!("fwupdmgr exited with {result}"))
+        Err(localized!(
+            "fwupdmgr endete mit {result}",
+            "fwupdmgr exited with {result}"
+        ))
     }
 }
 fn unchanged(before: &Status, now: &Status) -> bool {
@@ -171,7 +177,11 @@ fn unchanged(before: &Status, now: &Status) -> bool {
 }
 fn update() -> Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        return Err("interactive terminal required".into());
+        return Err(crate::text(
+            "dafür ist ein Terminal nötig",
+            "interactive terminal required",
+        )
+        .into());
     }
     let before = status();
     if before.state != "available" {
@@ -181,7 +191,11 @@ fn update() -> Result<()> {
         ));
     }
     if !before.power_ok {
-        return Err("Connect AC and charge each system battery to at least 50%.".into());
+        return Err(crate::text(
+            "Netzteil anschließen und jeden Akku auf mindestens 50 % laden.",
+            "Connect AC and charge each system battery to at least 50%.",
+        )
+        .into());
     }
     println!(
         "BIOS / UEFI  {} → {}",
@@ -203,11 +217,15 @@ fn update() -> Result<()> {
         .read_line(&mut answer)
         .map_err(|e| e.to_string())?;
     if answer.trim() != "UPDATE" {
-        return Err("cancelled".into());
+        return Err(crate::text("abgebrochen", "cancelled").into());
     }
     let now = status();
     if !unchanged(&before, &now) {
-        return Err("device, release or power state changed".into());
+        return Err(crate::text(
+            "Gerät, Version oder Stromversorgung haben sich geändert",
+            "device, release or power state changed",
+        )
+        .into());
     }
     interactive(&["update", &now.id, "--no-reboot-check"])?;
     println!(
@@ -228,12 +246,16 @@ pub(super) fn run(action: &str) -> Result<()> {
         "wizard" => wizard(),
         "refresh" => interactive(&["refresh"]),
         "update" => update(),
-        _ => Err("invalid action".into()),
+        _ => Err(crate::text("ungültige Aktion", "invalid action").into()),
     }
 }
 fn wizard() -> Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        return Err("interactive terminal required".into());
+        return Err(crate::text(
+            "dafür ist ein Terminal nötig",
+            "interactive terminal required",
+        )
+        .into());
     }
     let de = crate::locale::german();
     let t = |a: &'static str, b: &'static str| if de { a } else { b };

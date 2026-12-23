@@ -374,7 +374,11 @@ fn apt(names: &BTreeSet<String>, remove: bool) -> Result<()> {
         names,
         remove,
     ) {
-        return Err("APT would change additional packages; review manually".into());
+        return Err(crate::text(
+            "APT würde weitere Pakete ändern; bitte von Hand prüfen",
+            "APT would change additional packages; review manually",
+        )
+        .into());
     }
     output(&mut apt_command(names, remove, false))?;
     Ok(())
@@ -410,7 +414,11 @@ fn valid_undo(last: &BTreeMap<String, String>) -> bool {
 }
 fn update(action: &str) -> Result<()> {
     if output(cmd("/usr/bin/id").arg("-u"))?.trim() != "0" {
-        return Err("administrator permission required".into());
+        return Err(crate::text(
+            "dafür sind Administratorrechte nötig",
+            "administrator permission required",
+        )
+        .into());
     }
     fs::create_dir_all(DIR).map_err(|e| e.to_string())?;
     let lock = fs::OpenOptions::new()
@@ -440,14 +448,26 @@ fn update(action: &str) -> Result<()> {
         "rollback" => {
             let last = history()?;
             if last.is_empty() {
-                return Err("no installation to undo".into());
+                return Err(crate::text(
+                    "keine Installation zum Zurücknehmen",
+                    "no installation to undo",
+                )
+                .into());
             }
             if !valid_undo(&last) {
-                return Err("package changed since installation".into());
+                return Err(crate::text(
+                    "das Paket hat sich seit der Installation geändert",
+                    "package changed since installation",
+                )
+                .into());
             }
             let names = last.into_keys().collect();
             if review::preview(&names, true).state != "ready" {
-                return Err("APT cannot safely remove these packages".into());
+                return Err(crate::text(
+                    "APT kann diese Pakete nicht gefahrlos entfernen",
+                    "APT cannot safely remove these packages",
+                )
+                .into());
             }
             output(cmd("/usr/bin/systemctl").args(["disable", "--now", "zenit-auto.timer"]))?;
             marker(AUTO, false)?;
@@ -464,14 +484,18 @@ fn update(action: &str) -> Result<()> {
                 result
             }
         }
-        _ => Err("unknown action".into()),
+        _ => Err(crate::text("unbekannte Aktion", "unknown action").into()),
     }
 }
 fn apply(run: &mut review::Run) -> Result<()> {
     let p = plan()?;
     run.unavailable = p.unavailable.len();
     if p.install.iter().any(|name| installed(name).is_some()) {
-        return Err("package state changed; rescan".into());
+        return Err(crate::text(
+            "der Paketzustand hat sich geändert; bitte neu einlesen",
+            "package state changed; rescan",
+        )
+        .into());
     }
     let result = apt(&p.install, false);
     run.blocked = matches!(&result,Err(e) if e.starts_with("APT would"));
@@ -486,7 +510,7 @@ fn apply(run: &mut review::Run) -> Result<()> {
     }
     result?;
     if added.len() != p.install.len() {
-        return Err("installation incomplete".into());
+        return Err(crate::text("Installation unvollständig", "installation incomplete").into());
     }
     let verify_modules = !p.load.is_empty();
     let count = p.load.len();
@@ -496,7 +520,10 @@ fn apply(run: &mut review::Run) -> Result<()> {
     if verify_modules {
         let pending = discover(Path::new("/sys"))?.load;
         if !pending.is_empty() {
-            return Err(format!("still unbound after load: {pending:?}"));
+            return Err(localized!(
+                "nach dem Laden weiterhin ohne Treiber: {pending:?}",
+                "still unbound after load: {pending:?}"
+            ));
         }
     }
     run.modules = count;
@@ -505,7 +532,11 @@ fn apply(run: &mut review::Run) -> Result<()> {
     }
     if !p.unavailable.is_empty() {
         run.missing = true;
-        return Err(format!("missing APT candidates: {:?}", p.unavailable));
+        return Err(localized!(
+            "APT bietet diese Pakete nicht an: {:?}",
+            "missing APT candidates: {:?}",
+            p.unavailable
+        ));
     }
     Ok(())
 }

@@ -125,7 +125,12 @@ impl Run {
     }
     pub(super) fn record(self, result: Result<()>) -> Result<()> {
         let saved = append(Path::new(DIR), self.finish(result.is_ok()));
-        result.and(saved.map_err(|e| format!("cannot save check history: {e}")))
+        result.and(saved.map_err(|e| {
+            localized!(
+                "Der Prüfverlauf ließ sich nicht speichern: {e}",
+                "cannot save check history: {e}"
+            )
+        }))
     }
 }
 pub(super) fn attach(p: &mut Plan) {

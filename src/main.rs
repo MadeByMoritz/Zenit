@@ -6,14 +6,24 @@ fn text(de: &'static str, en: &'static str) -> &'static str {
         en
     }
 }
+/// `format!` with the German or the English wording.
+macro_rules! localized {
+    ($de:literal, $en:literal $(, $arg:expr)* $(,)?) => {
+        if crate::locale::german() {
+            format!($de $(, $arg)*)
+        } else {
+            format!($en $(, $arg)*)
+        }
+    };
+}
 macro_rules! localized_line {
  ($out:expr,$de:literal,$en:literal $(,$arg:expr)* $(,)?)=>{
  if crate::locale::german(){writeln!($out,$de $(,$arg)*)}else{writeln!($out,$en $(,$arg)*)}
  };
 }
 mod bios;
-mod locale;
 mod manage;
+use zenit::locale;
 mod touchpad;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -380,7 +390,7 @@ fn add_local_driver_candidates(inventory: &mut zenit::Inventory) {
             add_blacklisted_candidate_evidence(inventory);
         }
         Err(_) => inventory.warnings.push(
-            "The local kernel module alias database is unavailable; driver candidates were not resolved."
+            text("Die Alias-Datenbank der Kernelmodule fehlt; passende Treiber wurden nicht ermittelt.", "The local kernel module alias database is unavailable; driver candidates were not resolved.")
                 .to_owned(),
         ),
     }
@@ -400,8 +410,11 @@ fn add_blacklisted_candidate_evidence(inventory: &mut zenit::Inventory) {
         .find(|path| Path::new(path).is_file())
     else {
         inventory.warnings.push(
-            "modprobe is unavailable; driver-candidate blacklist status was not checked."
-                .to_owned(),
+            text(
+                "modprobe fehlt; gesperrte Module wurden nicht geprüft.",
+                "modprobe is unavailable; driver-candidate blacklist status was not checked.",
+            )
+            .to_owned(),
         );
         return;
     };
@@ -416,12 +429,12 @@ fn add_blacklisted_candidate_evidence(inventory: &mut zenit::Inventory) {
         Ok(output) if output.status.success() => match String::from_utf8(output.stdout) {
             Ok(configuration) => zenit::apply_module_blacklist(inventory, &configuration),
             Err(_) => inventory.warnings.push(
-                "The local modprobe configuration could not be decoded; blacklist status was not checked."
+                text("Die modprobe-Konfiguration ließ sich nicht auswerten; gesperrte Module wurden nicht geprüft.", "The local modprobe configuration could not be decoded; blacklist status was not checked.")
                     .to_owned(),
             ),
         },
         _ => inventory.warnings.push(
-            "The local modprobe configuration could not be read; blacklist status was not checked."
+            text("Die modprobe-Konfiguration ließ sich nicht lesen; gesperrte Module wurden nicht geprüft.", "The local modprobe configuration could not be read; blacklist status was not checked.")
                 .to_owned(),
         ),
     }
@@ -443,8 +456,11 @@ fn add_module_dependency_evidence(inventory: &mut zenit::Inventory) {
         .find(|path| Path::new(path).is_file())
     else {
         inventory.warnings.push(
-            "modprobe is unavailable; candidate module dependency resolution was not checked."
-                .to_owned(),
+            text(
+                "modprobe fehlt; die Abhängigkeiten der Treiber wurden nicht geprüft.",
+                "modprobe is unavailable; candidate module dependency resolution was not checked.",
+            )
+            .to_owned(),
         );
         return;
     };
@@ -453,7 +469,7 @@ fn add_module_dependency_evidence(inventory: &mut zenit::Inventory) {
     for (index, module) in modules.into_iter().enumerate() {
         if index >= 128 || Instant::now() >= deadline {
             inventory.warnings.push(
-                "Candidate module dependency lookup reached its time or module limit; some candidates may be unchecked."
+                text("Die Abfrage der Modulabhängigkeiten hat ihre Grenze für Zeit oder Anzahl erreicht; einige Treiber sind möglicherweise ungeprüft.", "Candidate module dependency lookup reached its time or module limit; some candidates may be unchecked.")
                     .to_owned(),
             );
             break;
@@ -475,13 +491,13 @@ fn add_module_dependency_evidence(inventory: &mut zenit::Inventory) {
                     inventory.module_resolutions.push(resolution);
                 } else {
                     inventory.warnings.push(
-                        "A candidate module dependency result could not be interpreted."
+                        text("Eine Antwort zu den Abhängigkeiten eines Moduls ließ sich nicht auswerten.", "A candidate module dependency result could not be interpreted.")
                             .to_owned(),
                     );
                 }
             }
             _ => inventory.warnings.push(
-                "A candidate module dependency query failed; that candidate's availability is unknown."
+                text("Eine Abfrage der Abhängigkeiten eines Moduls ist gescheitert; ob dieser Treiber verfügbar ist, ist unbekannt.", "A candidate module dependency query failed; that candidate's availability is unknown.")
                     .to_owned(),
             ),
         }
@@ -672,7 +688,11 @@ fn collect_firmware_report() -> zenit::FirmwareInventory {
     let inventory = match collect_host_inventory(false) {
         Ok(inventory) => inventory,
         Err(_) => {
-            let mut warnings = vec!["The sysfs hardware inventory could not be read.".to_owned()];
+            let mut warnings = vec![text(
+                "Die Hardwareliste in sysfs ließ sich nicht lesen.",
+                "The sysfs hardware inventory could not be read.",
+            )
+            .to_owned()];
             warnings.extend(platform.warnings);
             return zenit::FirmwareInventory {
                 schema_version: zenit::FIRMWARE_SCHEMA,
@@ -701,11 +721,23 @@ fn collect_firmware_platform_evidence() -> FirmwarePlatformEvidence {
     let cpu_microcode = if let Some(cpuinfo) = cpuinfo {
         let microcode = zenit::parse_cpu_microcode(&cpuinfo);
         if microcode.revisions.is_empty() {
-            warnings.push("No CPU microcode revision was exposed by /proc/cpuinfo.".to_owned());
+            warnings.push(
+                text(
+                    "/proc/cpuinfo nennt keinen Mikrocode-Stand des Prozessors.",
+                    "No CPU microcode revision was exposed by /proc/cpuinfo.",
+                )
+                .to_owned(),
+            );
         }
         microcode
     } else {
-        warnings.push("CPU microcode evidence could not be read from /proc/cpuinfo.".to_owned());
+        warnings.push(
+            text(
+                "Der Mikrocode-Stand ließ sich nicht aus /proc/cpuinfo lesen.",
+                "CPU microcode evidence could not be read from /proc/cpuinfo.",
+            )
+            .to_owned(),
+        );
         zenit::CpuMicrocode {
             processor_count: 0,
             revisions: Vec::new(),
@@ -717,9 +749,15 @@ fn collect_firmware_platform_evidence() -> FirmwarePlatformEvidence {
     ))
     .as_deref()
     .and_then(zenit::parse_uefi_boolean_variable);
-    if secure_boot.is_none() {
-        warnings
-            .push("Secure Boot state was not exposed by the EFI variable filesystem.".to_owned());
+    // Without UEFI there is no Secure Boot to report on.
+    if secure_boot.is_none() && Path::new("/sys/firmware/efi").exists() {
+        warnings.push(
+            text(
+                "Der Zustand von Secure Boot ist über die EFI-Variablen nicht lesbar.",
+                "Secure Boot state was not exposed by the EFI variable filesystem.",
+            )
+            .to_owned(),
+        );
     }
     let kernel_lockdown_mode = read_bounded_file(Path::new("/sys/kernel/security/lockdown"))
         .and_then(|contents| String::from_utf8(contents).ok())
@@ -781,7 +819,7 @@ fn firmware_report_for_inventory(
         .any(|device| device.driver.is_some() && device.driver_module.is_none())
     {
         warnings.push(
-            "Firmware metadata is not checked for every bound driver; sysfs does not expose a module link for some drivers."
+            text("Die Firmware-Angaben sind nicht für jeden geladenen Treiber geprüft; sysfs nennt für einige Treiber kein Modul.", "Firmware metadata is not checked for every bound driver; sysfs does not expose a module link for some drivers.")
                 .to_owned(),
         );
     }
@@ -791,7 +829,7 @@ fn firmware_report_for_inventory(
     let builtin_metadata = read_builtin_metadata();
     if builtin_metadata.is_none() {
         warnings.push(
-            "Built-in kernel module metadata was unavailable; some firmware declarations may be missing."
+            text("Die Angaben der fest eingebauten Kernelmodule fehlen; einige Firmware-Angaben fehlen möglicherweise.", "Built-in kernel module metadata was unavailable; some firmware declarations may be missing.")
                 .to_owned(),
         );
     }
@@ -860,12 +898,17 @@ fn firmware_report_for_inventory(
     }
 
     if unavailable_metadata {
-        warnings
-            .push("Firmware metadata was unavailable for one or more local modules.".to_owned());
+        warnings.push(
+            text(
+                "Für mindestens ein Modul fehlen die Firmware-Angaben.",
+                "Firmware metadata was unavailable for one or more local modules.",
+            )
+            .to_owned(),
+        );
     }
     if timed_out {
         warnings.push(
-            "Firmware metadata lookup reached its time limit; some modules were not checked."
+            text("Die Abfrage der Firmware-Angaben hat ihre Zeitgrenze erreicht; einige Module wurden nicht geprüft.", "Firmware metadata lookup reached its time limit; some modules were not checked.")
                 .to_owned(),
         );
     }
@@ -1094,13 +1137,21 @@ struct ModulePackage {
 }
 
 fn print_packages(as_json: bool) -> Result<ExitCode, String> {
-    let inventory = collect_host_inventory(false)
-        .map_err(|error| format!("kernel module inventory failed: {error}"))?;
+    let inventory = collect_host_inventory(false).map_err(|error| {
+        localized!(
+            "Die Kernelmodule ließen sich nicht einlesen: {error}",
+            "kernel module inventory failed: {error}"
+        )
+    })?;
     let report = collect_package_report(&inventory);
 
     if as_json {
-        let json = serde_json::to_vec_pretty(&report)
-            .map_err(|error| format!("could not serialize package report: {error}"))?;
+        let json = serde_json::to_vec_pretty(&report).map_err(|error| {
+            localized!(
+                "Der Paketbericht ließ sich nicht ausgeben: {error}",
+                "could not serialize package report: {error}"
+            )
+        })?;
         write_stdout(|output| {
             output.write_all(&json)?;
             output.write_all(b"\n")
@@ -1119,7 +1170,12 @@ fn print_packages(as_json: bool) -> Result<ExitCode, String> {
                 } else {
                     module.packages.join(", ")
                 };
-                writeln!(output, "{}: {} ({packages})", module.module, module.source)?;
+                writeln!(
+                    output,
+                    "{}: {} ({packages})",
+                    module.module,
+                    source_text(module.source)
+                )?;
             }
             Ok(())
         })?;
@@ -1189,7 +1245,11 @@ fn collect_package_report(inventory: &zenit::Inventory) -> PackageInventory {
 
         let Some(modinfo) = modinfo else {
             warnings.push(
-                "modinfo is unavailable; module package provenance was not checked.".to_owned(),
+                text(
+                    "modinfo fehlt; die Herkunft der Module wurde nicht geprüft.",
+                    "modinfo is unavailable; module package provenance was not checked.",
+                )
+                .to_owned(),
             );
             records.push(ModulePackage {
                 module,
@@ -1249,7 +1309,11 @@ fn collect_package_report(inventory: &zenit::Inventory) -> PackageInventory {
         }
         let Some(dpkg_query) = dpkg_query else {
             warnings.push(
-                "dpkg-query is unavailable; module package owners were not checked.".to_owned(),
+                text(
+                    "dpkg-query fehlt; die Pakete der Module wurden nicht ermittelt.",
+                    "dpkg-query is unavailable; module package owners were not checked.",
+                )
+                .to_owned(),
             );
             records.push(ModulePackage {
                 module,
@@ -1293,7 +1357,7 @@ fn collect_package_report(inventory: &zenit::Inventory) -> PackageInventory {
 
     if timed_out {
         warnings.push(
-            "Kernel module package lookup reached its time limit; some entries were not checked."
+            text("Die Zuordnung der Kernelmodule zu Paketen hat ihre Zeitgrenze erreicht; einige Einträge wurden nicht geprüft.", "Kernel module package lookup reached its time limit; some entries were not checked.")
                 .to_owned(),
         );
     }
@@ -1522,7 +1586,11 @@ fn add_builtin_driver_candidates(inventory: &mut zenit::Inventory) {
         .find(|path| Path::new(path).is_file())
     else {
         inventory.warnings.push(
-            "modprobe is unavailable; built-in driver candidates could not be resolved.".to_owned(),
+            text(
+                "modprobe fehlt; fest eingebaute Treiber ließen sich nicht ermitteln.",
+                "modprobe is unavailable; built-in driver candidates could not be resolved.",
+            )
+            .to_owned(),
         );
         return;
     };
@@ -1534,7 +1602,7 @@ fn add_builtin_driver_candidates(inventory: &mut zenit::Inventory) {
     for (alias_index, (alias, indexes)) in aliases.iter().enumerate() {
         if alias_index >= 128 || Instant::now() >= deadline {
             inventory.warnings.push(
-                "Local driver-candidate lookup reached its time or alias limit; some candidates may be missing."
+                text("Die Suche nach passenden Treibern hat ihre Grenze für Zeit oder Anzahl erreicht; einige Treiber fehlen möglicherweise.", "Local driver-candidate lookup reached its time or alias limit; some candidates may be missing.")
                     .to_owned(),
             );
             break;
@@ -1546,14 +1614,18 @@ fn add_builtin_driver_candidates(inventory: &mut zenit::Inventory) {
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                inventory
-                    .warnings
-                    .push("The local module alias resolver could not be started.".to_owned());
+                inventory.warnings.push(
+                    text(
+                        "Die Auflösung der Modul-Aliase ließ sich nicht starten.",
+                        "The local module alias resolver could not be started.",
+                    )
+                    .to_owned(),
+                );
                 break;
             }
             Err(_) => {
                 inventory.warnings.push(
-                    "Some local built-in driver candidates could not be resolved within the safe lookup limits."
+                    text("Einige fest eingebaute Treiber ließen sich innerhalb der Grenzen nicht ermitteln.", "Some local built-in driver candidates could not be resolved within the safe lookup limits.")
                         .to_owned(),
                 );
                 break;
@@ -1696,6 +1768,20 @@ fn print_help() -> Result<(), String> {
  text("inventory und manage plan ändern nichts. Systemänderungen erfordern Administratorrechte. inventory zeigt lokale Kernelmodule an und verbirgt Hardware-IDs, sofern sie nicht ausdrücklich angefordert wurden. firmware prüft lokale Dateien und installiert nichts.",
  "inventory and manage plan are read-only. System changes require administrator privileges. inventory lists local kernel module candidates and redacts hardware IDs unless explicitly requested. firmware checks local files and does not install firmware."));
     write_stdout(|output| writeln!(output, "{help}"))
+}
+
+/// How a module was found, in words. The JSON report keeps the token.
+fn source_text(source: &'static str) -> &'static str {
+    match source {
+        "built-in" => text("fest im Kernel", "built into the kernel"),
+        "unavailable" => text("nicht verfügbar", "unavailable"),
+        "not-checked" => text("nicht geprüft", "not checked"),
+        "metadata-unavailable" => text("Angaben fehlen", "metadata unavailable"),
+        "module-file-unavailable" => text("Moduldatei fehlt", "module file unavailable"),
+        "module-file-present" => text("Moduldatei vorhanden", "module file present"),
+        "dpkg-owned" => text("aus einem Paket", "owned by a package"),
+        other => other,
+    }
 }
 
 #[cfg(test)]
